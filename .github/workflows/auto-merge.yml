@@ -1,10 +1,13 @@
 name: Auto-merge PRs
 
-# Thin stub — the pipeline lives in chrischall/workflows.
-# pull_request_target so dependabot PRs can arm; PR code is never executed.
+# Thin stub — the pipeline lives in chrischall/workflows. PR code is never
+# executed. The event is fleet.json's `auto_merge_event`: `pull_request` by
+# default, because GitHub blocks `pull_request_target` on public repos by
+# default; private repos keep `pull_request_target` so dependabot runs still
+# see the release PAT (see reusable-auto-merge.yml's header).
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, synchronize, labeled]
 
 permissions:
