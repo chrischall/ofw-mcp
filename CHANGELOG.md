@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.30.1](https://github.com/chrischall/ofw-mcp/compare/v2.30.0...v2.30.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in the security group across 1 directory ([#464](https://github.com/chrischall/ofw-mcp/issues/464)) ([dd0cd53](https://github.com/chrischall/ofw-mcp/commit/dd0cd536a215c1be3a2ee5722c0b993298d4add0))
+
 ## [2.30.0](https://github.com/chrischall/ofw-mcp/compare/v2.29.1...v2.30.0) (2026-11-20)
 
 
