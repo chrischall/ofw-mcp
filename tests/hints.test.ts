@@ -222,6 +222,20 @@ describe('ofw_list_messages view "brief"', () => {
     expect(briefData(result)).toEqual(['\\-- 1 of 9 shown — 2026-09-04T10:00:00-04:00 — sent']);
   });
 
+  it('escapes a "-- none" subject and a leading backslash, and collapses newlines (library behaviour, pinned here)', async () => {
+    cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'sent', subject: '-- none', fromUser: '', sentAt: '2026-09-04T10:00:00', listData: {} }));
+    cache.core.upsertMessage(sampleMessageRow({ id: 2, folder: 'sent', subject: '\\share\\docs', fromUser: '', sentAt: '2026-09-05T10:00:00', listData: {} }));
+    cache.core.upsertMessage(sampleMessageRow({ id: 3, folder: 'sent', subject: 'Line one\nline two', fromUser: '', sentAt: '2026-09-06T10:00:00', listData: {} }));
+    const h = await harness();
+    const result = await h.callTool('ofw_list_messages', { view: 'brief', sort: 'oldest' });
+    await h.close();
+    expect(briefData(result)).toEqual([
+      '\\-- none — 2026-09-04T10:00:00-04:00 — sent',
+      '\\\\share\\docs — 2026-09-05T10:00:00-04:00 — sent',
+      'Line one line two — 2026-09-06T10:00:00-04:00 — sent',
+    ]);
+  });
+
   it('adds no note when the page is the whole result', async () => {
     cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'inbox', subject: 'Only one', fromUser: 'Parent B', sentAt: '2026-09-04T09:30:00', recipients: [], listData: { read: true } }));
     const h = await harness();
