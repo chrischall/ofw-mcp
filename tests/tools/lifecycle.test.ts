@@ -28,6 +28,7 @@ function snapshot(over: Partial<MessageSnapshot> = {}): MessageSnapshot {
     folderId: '3',
     folderName: 'Drafts',
     dateTime: '2026-07-20T00:00:00Z',
+    replyToSource: null,
     ...over,
   };
 }

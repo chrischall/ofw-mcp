@@ -1,7 +1,7 @@
 {
   "name": "chrischall",
   "owner": {
-    "name": "Chris Chall",
+    "name": "Chris Hall",
     "email": "chris.c.hall@gmail.com"
   },
   "metadata": {
@@ -16,7 +16,7 @@
       "description": "OurFamilyWizard co-parenting tools for Claude — messages, calendar, expenses, and journal via MCP",
       "version": "2.30.0",
       "author": {
-        "name": "Chris Chall"
+        "name": "Chris Hall"
       },
       "homepage": "https://github.com/chrischall/ofw-mcp",
       "repository": "https://github.com/chrischall/ofw-mcp",

@@ -1,11 +1,13 @@
 import {
-  createFileStatePersistence,
+  createEnvSessionCache,
+  credentialBinding,
   isBearerTokens,
+  reportCacheWriteFailure as cacheWriteReporter,
   resolveStateFile,
   type BearerTokens,
   type SyncStatePersistence,
 } from '@chrischall/mcp-utils/session';
-import { readEnvVar, parseBoolEnv } from '@chrischall/mcp-utils';
+import { readEnvVar } from '@chrischall/mcp-utils';
 
 /**
  * Where the OFW session token is cached between runs.
@@ -56,17 +58,12 @@ export function createSessionCache(
 ): SyncStatePersistence<BearerTokens> | null {
   const env = opts.env ?? process.env;
   if (opts.injectedResolver === true) return null;
-  if (!parseBoolEnv('OFW_SESSION_CACHE', { env, default: true })) return null;
-  const username = readEnvVar('OFW_USERNAME', { env });
-  const password = readEnvVar('OFW_PASSWORD', { env });
-  if (username === undefined || password === undefined) return null;
-
-  return createFileStatePersistence<BearerTokens>({
-    filePath: sessionCachePath(env),
-    // Joined on a NUL, written as an escape rather than a literal byte: a
-    // password may contain spaces, so a space-joined pair could collide with
-    // a different pair by shifting the boundary between the two halves.
-    boundTo: [username.trim().toLowerCase(), password].join('\u0000'),
+  return createEnvSessionCache<BearerTokens>({
+    env,
+    envPrefix: 'OFW',
+    subdir: '.ofw-mcp',
+    // NUL-joined, first part case-folded; null (no cache) without both values.
+    boundTo: credentialBinding('password', readEnvVar('OFW_USERNAME', { env }), readEnvVar('OFW_PASSWORD', { env })),
     validate: (raw) => (isBearerTokens(raw) ? raw : null),
   });
 }
@@ -77,10 +74,7 @@ export function createSessionCache(
  * login rather than access. Still worth saying — a read-only data dir otherwise
  * looks exactly like a server that never caches. stderr only; stdout is JSON-RPC.
  */
-export function reportCacheWriteFailure(err: unknown): void {
-  const detail = err instanceof Error ? err.message : String(err);
-  console.error(
-    `[ofw-mcp] could not cache the session token (${detail}); continuing without the ` +
-      'cache — every restart will re-authenticate until this is fixed.',
-  );
-}
+export const reportCacheWriteFailure: (err: unknown) => void = cacheWriteReporter('ofw-mcp', {
+  what: 'the session token',
+  consequence: 're-authenticate',
+});

@@ -20,6 +20,7 @@
 // is skipped or fails, the response says so by name in `deliveryAttempts` —
 // a caller must never be left guessing why it got bytes instead of content.
 
+import { messageOf } from '@chrischall/mcp-utils';
 import { extractAttachment, type Extracted } from '../extract/index.js';
 import { isHostRenderableImage } from './attachments.js';
 
@@ -80,7 +81,7 @@ export async function tryExtract(
   } catch (err) {
     // A malformed .xlsx is still an .xlsx: report why it could not be read and
     // fall through to the bytes, rather than failing the whole call.
-    return { reason: `extraction failed: ${err instanceof Error ? err.message : String(err)}` };
+    return { reason: `extraction failed: ${messageOf(err)}` };
   }
 }
 

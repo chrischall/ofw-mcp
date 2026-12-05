@@ -29,20 +29,22 @@ dry-run/confirm here — curl just does it. Treat every write like the MCP's
 
 ## One-time setup
 
+Installing `fpx`, the ContextMint Bridge extension (Chrome or Safari),
+pairing (an 8-digit `XXXX-XXXX` code you approve in the extension popup),
+exit codes, and what `fpx health` can and cannot tell you are in
+[`references/fpx-setup.md`](references/fpx-setup.md), the shared fetchproxy
+setup reference. The OFW-specific part:
+
 ```sh
-npm install -g @fetchproxy/cli                                       # provides `fpx`
 fpx profile add ofw --domain ourfamilywizard.com
-fpx profile declare ofw --local-storage auth --local-storage tokenExpiry
-fpx pair -p ofw                                                       # prints a pair code → approve in ContextMint Bridge
+fpx profile declare ofw --local-storage auth --local-storage tokenExpiry   # declare BEFORE pairing
+fpx pair -p ofw                                                            # approve the code in ContextMint Bridge
 ```
 
-Requirements: the **ContextMint Bridge** browser extension installed
-([releases](https://github.com/nullnet-app/contextmint-bridge/releases) —
-Chrome: load the Chrome zip unpacked; Safari isn't available yet, so use Chrome for now), with an
-open, signed-in `ofw.ourfamilywizard.com` (or `www.ourfamilywizard.com`)
-tab, and its Chrome **Site access** allowing `ourfamilywizard.com`. Pairing
-persists across invocations.
-ContextMint Bridge is the fetchproxy extension renamed, same maintainer (see https://github.com/chrischall/fetchproxy#extension); source at https://github.com/nullnet-app/contextmint-bridge — build it, or verify a release zip with `shasum -a 256 -c contextmint-bridge-chrome-<version>.zip.sha256`.
+Keep an open, signed-in `ofw.ourfamilywizard.com` (or
+`www.ourfamilywizard.com`) tab, and allow the extension on
+`ourfamilywizard.com`. If `fpx pair` reports no tab while yours is on
+`www.`, re-run it with `--subdomain www`.
 
 ## Capture the token (once per shell / whenever it goes stale)
 

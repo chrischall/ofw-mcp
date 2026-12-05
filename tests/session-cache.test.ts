@@ -167,4 +167,17 @@ describe('reportCacheWriteFailure', () => {
       out.mockRestore();
     }
   });
+
+  it('keeps the wording a read-only data dir has always produced', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      reportCacheWriteFailure(new Error('EROFS'));
+      expect(err).toHaveBeenCalledWith(
+        '[ofw-mcp] could not cache the session token (EROFS); continuing without the cache — ' +
+          'every restart will re-authenticate until this is fixed.',
+      );
+    } finally {
+      err.mockRestore();
+    }
+  });
 });

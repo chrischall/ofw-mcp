@@ -35,7 +35,7 @@
 // fetchUnreadBodies) apply exactly as on a reading day, and each use is logged
 // through auditReadOverride.
 
-import { readEnvVar } from '@chrischall/mcp-utils';
+import { isoDateInZone, readEnvVar } from '@chrischall/mcp-utils';
 import { displayTimeZone } from './timestamps.js';
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -116,12 +116,6 @@ function isReadable(policy: ReadDayPolicy, date: string, weekday: number): boole
   return !(policy.deny !== null && contains(policy.deny, date, weekday));
 }
 
-// Calendar date (YYYY-MM-DD) of `instant` in `tz`.
-function localDate(instant: Date, tz: string): string {
-  // en-CA formats as YYYY-MM-DD.
-  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
-}
-
 // Calendar arithmetic on a YYYY-MM-DD string, in UTC so DST never skews it.
 function addDays(date: string, n: number): { date: string; weekday: number } {
   const [y, m, d] = date.split('-').map(Number);
@@ -151,7 +145,7 @@ export function readingBlockedToday(now: Date = new Date()): ReadingBlocked | nu
   const policy = getReadDayPolicy();
   if (policy === null) return null;
   const timeZone = displayTimeZone();
-  const today = addDays(localDate(now, timeZone), 0);
+  const today = addDays(isoDateInZone(now, timeZone), 0);
   if (isReadable(policy, today.date, today.weekday)) return null;
 
   let nextReadableDay: string | null = null;

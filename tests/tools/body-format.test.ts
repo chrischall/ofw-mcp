@@ -40,7 +40,7 @@ function postMocks(client: OFWClient, id: number, body: string) {
 }
 
 const postedBody = (spy: ReturnType<typeof vi.spyOn>) =>
-  (spy.mock.calls.find((c) => c[0] === 'POST')![2] as { body: string }).body;
+  (spy.mock.calls.find((c: unknown[]) => c[0] === 'POST')![2] as { body: string }).body;
 
 describe('ofw_save_draft body conversion', () => {
   it('posts the plain-text conversion and reports what changed', async () => {

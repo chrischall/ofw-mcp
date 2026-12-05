@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { parseLenient, pruneUndefined } from '@chrischall/mcp-utils';
+import { asRecord, briefLine, parseLenient, pruneUndefined } from '@chrischall/mcp-utils';
 import type { OFWClient } from '../client.js';
 import type { CacheStore, MessageRow, Recipient } from '../cache/store.js';
 import { ApiRecipientSchema, mapRecipients } from './_shared.js';
-import { briefDate, briefLine } from './hints.js';
+import { briefDate } from './hints.js';
 import { offsetState, readUpstreamPaging } from './pagination.js';
 
 /**
@@ -129,10 +129,6 @@ export interface FolderPage {
   nextPage: number | null;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 function nameOf(value: unknown): string | null {
   const name = asRecord(value)?.name;
   return typeof name === 'string' && name !== '' ? name : null;
@@ -161,7 +157,7 @@ export async function fetchFolderPage(
   const messages: FolderMessage[] = [];
   for (const entry of items) {
     const it = asRecord(entry);
-    if (it === null || typeof it.id !== 'number') continue;
+    if (it === undefined || typeof it.id !== 'number') continue;
     const files = it.files;
     const dateTime = asRecord(it.date)?.dateTime;
     const message: FolderMessage = pruneUndefined({
@@ -207,7 +203,7 @@ export async function fetchFolderPage(
 /** One folder message as a brief line: `<sender>: <subject> — <sent> — read|unread`. */
 export function folderMessageBrief(m: FolderMessage, tz: string): string {
   const status = m.read === null ? 'read state unknown' : m.read ? 'read' : 'unread';
-  return briefLine(m.from ? `${m.from}: ${m.subject}` : m.subject, briefDate(m.sentAt, tz), status);
+  return briefLine({ title: m.from ? `${m.from}: ${m.subject}` : m.subject, date: briefDate(m.sentAt, tz), status });
 }
 
 /**
@@ -264,7 +260,7 @@ export async function getFolderSighting(store: CacheStore, id: number): Promise<
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
   const r = asRecord(value);
-  if (r === null || typeof r.folderId !== 'string' || typeof r.subject !== 'string') return null;
+  if (r === undefined || typeof r.folderId !== 'string' || typeof r.subject !== 'string') return null;
   const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
   return {
     folderId: r.folderId,

@@ -773,17 +773,17 @@ describe('OFWClient', () => {
       const client = new OFWClient();
       await client.request('POST', '/pub/v3/messages', { foo: 'bar' });
 
-      const lines = errSpy.mock.calls.map((c) => String(c[0]));
-      const debugLines = lines.filter((l) => l.startsWith('[ofw-debug]'));
-      expect(debugLines.some((l) => l.includes('→ POST'))).toBe(true);
-      expect(debugLines.some((l) => l.includes('"foo":"bar"'))).toBe(true);
+      const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+      const debugLines = lines.filter((l: string) => l.startsWith('[ofw-debug]'));
+      expect(debugLines.some((l: string) => l.includes('→ POST'))).toBe(true);
+      expect(debugLines.some((l: string) => l.includes('"foo":"bar"'))).toBe(true);
       // Authorization header is redacted via mcp-utils redactSecrets — the
       // token never appears in the log, only the [REDACTED] placeholder
       // (mcp-utils >=2.4 masks the whole header value, scheme included).
-      expect(debugLines.some((l) => l.includes('"Authorization":"[REDACTED]"'))).toBe(true);
-      expect(debugLines.some((l) => l.includes(MOCK_TOKEN) && l.includes('headers:'))).toBe(false);
-      expect(debugLines.some((l) => l.includes('← 200'))).toBe(true);
-      expect(debugLines.some((l) => l.includes('response body:'))).toBe(true);
+      expect(debugLines.some((l: string) => l.includes('"Authorization":"[REDACTED]"'))).toBe(true);
+      expect(debugLines.some((l: string) => l.includes(MOCK_TOKEN) && l.includes('headers:'))).toBe(false);
+      expect(debugLines.some((l: string) => l.includes('← 200'))).toBe(true);
+      expect(debugLines.some((l: string) => l.includes('response body:'))).toBe(true);
     });
 
     it('logs FormData payloads as a key summary, not the full multipart contents', async () => {
@@ -798,8 +798,8 @@ describe('OFWClient', () => {
       const client = new OFWClient();
       await client.request('DELETE', '/pub/v1/messages', form);
 
-      const lines = errSpy.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l.includes('<FormData entries=messageIds,messageIds>'))).toBe(true);
+      const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines.some((l: string) => l.includes('<FormData entries=messageIds,messageIds>'))).toBe(true);
     });
 
     it('logs <none> for a bodyless request', async () => {
@@ -811,8 +811,8 @@ describe('OFWClient', () => {
       const client = new OFWClient();
       await client.request('GET', '/pub/v1/test');
 
-      const lines = errSpy.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l.includes('body: <none>'))).toBe(true);
+      const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines.some((l: string) => l.includes('body: <none>'))).toBe(true);
     });
 
     it('marks retried requests in the log', async () => {
@@ -826,8 +826,8 @@ describe('OFWClient', () => {
       ]);
       const client = new OFWClient();
       await client.request('GET', '/pub/v1/test');
-      const lines = errSpy.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l.includes('(retry)'))).toBe(true);
+      const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines.some((l: string) => l.includes('(retry)'))).toBe(true);
     });
 
     it('logs <empty> when response body is genuinely empty', async () => {
@@ -866,8 +866,8 @@ describe('OFWClient', () => {
       });
       const client = new OFWClient();
       await client.request('GET', '/pub/v1/test');
-      const lines = errSpy.mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => l === '[ofw-debug] response body: <empty>')).toBe(true);
+      const lines = errSpy.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines.some((l: string) => l === '[ofw-debug] response body: <empty>')).toBe(true);
     });
   });
 });
@@ -1089,7 +1089,7 @@ describe('OFWClient — config/auth fallback branches', () => {
 
   it('falls back to a TTL-based token expiry when resolveAuth returns no expiresAt', async () => {
     const auth = await import('../src/auth.js');
-    const spy = vi.spyOn(auth, 'resolveAuth').mockResolvedValue({ token: 'tok', expiresAt: undefined });
+    const spy = vi.spyOn(auth, 'resolveAuth').mockResolvedValue({ token: 'tok', expiresAt: undefined, source: 'env' });
     mockFetch([{ status: 200, body: { data: 'ok' } }]); // resolveAuth mocked → no login fetches
     const client = new OFWClient();
     await client.request('GET', '/pub/v1/x');
@@ -1108,7 +1108,7 @@ describe('OFWClient — config/auth fallback branches', () => {
     // and fail that.
     const spy = vi
       .spyOn(auth, 'resolveAuth')
-      .mockResolvedValueOnce({ token: 'expired', expiresAt: new Date(Date.now() - 1) })
+      .mockResolvedValueOnce({ token: 'expired', expiresAt: new Date(Date.now() - 1), source: 'env' })
       .mockRejectedValue(new Error('OFW login failed — check OFW_USERNAME/OFW_PASSWORD'));
     mockFetch([]);
     const client = new OFWClient();

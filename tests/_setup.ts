@@ -16,37 +16,30 @@
 // A cache test opts in with `process.env.OFW_SESSION_CACHE = 'true'` and gets
 // the temp path for free.
 import { beforeEach, afterAll } from 'vitest';
-import { mkdtempSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { tmpdir, homedir } from 'node:os';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { installHomeLeakGuard, isolateStateDir } from '@chrischall/mcp-utils/test';
 import { resetCredentialRejections } from '../src/auth-password.js';
 
-const CACHE_DIR = mkdtempSync(join(tmpdir(), 'ofw-test-cache-'));
+// Guards 1 and 2: before every test the cache is off and its path is pinned
+// into a temp dir this run owns (removed in afterAll). `realHome` is
+// os.homedir() as it was BEFORE the redirect below.
+const { realHome } = isolateStateDir({
+  prefix: 'ofw-test-cache-',
+  env: { OFW_SESSION_CACHE: 'false', OFW_SESSION_FILE: (dir) => join(dir, 'session.json') },
+});
 
 // The developer's real ~/.ofw-mcp is THEIR data — a locally-run server keeps
-// its live session there. Fingerprint it before any test runs and compare
-// afterwards; never delete it. Its existence proves nothing about this run: the
-// old tripwire treated it as a leak and removed it recursively (#390).
-const REAL_HOME = homedir();
-const REAL_CACHE = join(REAL_HOME, '.ofw-mcp');
-function fingerprint(dir: string): string | null {
-  if (!existsSync(dir)) return null;
-  const entries: string[] = [];
-  const walk = (d: string): void => {
-    for (const name of readdirSync(d).sort()) {
-      const p = join(d, name);
-      const st = statSync(p);
-      entries.push(`${p.slice(dir.length)}:${st.size}:${st.mtimeMs}`);
-      if (st.isDirectory()) walk(p);
-    }
-  };
-  walk(dir);
-  return entries.join('\n');
-}
-const REAL_CACHE_BEFORE = fingerprint(REAL_CACHE);
+// its live session there. The kit's guard samples it now and fails the run if
+// a test created or wrote to it, and never deletes it: its existence proves
+// nothing about this run (the old tripwire removed it recursively, #390).
+installHomeLeakGuard({ home: realHome, stateDirs: ['.ofw-mcp'] });
 
-// os.homedir() reads HOME (USERPROFILE on Windows) on every call, so pointing
-// it at a sandbox redirects the one fallback no OFW_* variable can reach.
+// Guard 3. os.homedir() reads HOME (USERPROFILE on Windows) on every call, so
+// pointing it at a sandbox redirects the one fallback no OFW_* variable can
+// reach. Done HERE, at import, rather than with isolateStateDir's per-test
+// `home: true`, so a path resolved while test files load is sandboxed too.
 const TEST_HOME = mkdtempSync(join(tmpdir(), 'ofw-test-home-'));
 const PREV_HOME = process.env.HOME;
 const PREV_USERPROFILE = process.env.USERPROFILE;
@@ -54,8 +47,6 @@ process.env.HOME = TEST_HOME;
 process.env.USERPROFILE = TEST_HOME;
 
 beforeEach(() => {
-  process.env.OFW_SESSION_CACHE = 'false';
-  process.env.OFW_SESSION_FILE = join(CACHE_DIR, 'session.json');
   // The confirm gate reads MCP_CONFIRM_MODE / _TTL_SECONDS / _SECRET. Tests
   // exercise the fleet DEFAULTS (ask-user, 600 s, a per-process key); a
   // developer's shell exporting one of these must not change the outcome.
@@ -68,8 +59,6 @@ beforeEach(() => {
 });
 
 afterAll(() => {
-  rmSync(CACHE_DIR, { recursive: true, force: true });
-
   // The tripwire, and why the env guards above are not enough on their own:
   // they work through process.env, and a client that reads an INJECTED env
   // bypasses them completely — the path resolver then falls back to
@@ -87,15 +76,6 @@ afterAll(() => {
       'A test wrote a session cache under the home directory (caught in the sandbox ' +
         'HOME and removed). The suite must never touch the real home directory — inject ' +
         'OFW_SESSION_CACHE=false (or a temp OFW_SESSION_FILE) into the env that test hands the client.',
-    );
-  }
-  // Something reached the REAL home anyway (a path captured before HOME was
-  // redirected). Fail loudly and leave it exactly as it is: the directory may
-  // hold the developer's own session, and only they can tell which it is.
-  if (fingerprint(REAL_CACHE) !== REAL_CACHE_BEFORE) {
-    throw new Error(
-      `${REAL_CACHE} changed during this test run. Nothing was deleted — inspect it ` +
-        'yourself. The suite must never touch the real home directory.',
     );
   }
 });
