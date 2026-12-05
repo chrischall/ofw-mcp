@@ -7,13 +7,8 @@ import {
 import { OFWClient } from '../src/client.js';
 import { OFWCache } from '../src/cache/node.js';
 import type { CacheStore } from '../src/cache/store.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerUserTools } from '../src/tools/user.js';
-import { registerMessageTools } from '../src/tools/messages.js';
-import { calendarBriefLines, registerCalendarTools } from '../src/tools/calendar.js';
-import { registerExpenseTools } from '../src/tools/expenses.js';
-import { registerJournalTools } from '../src/tools/journal.js';
-import { NodeAttachmentIO } from '../src/tools/attachments.js';
+import { calendarBriefLines } from '../src/tools/calendar.js';
+import { registerAllTools } from './_registry.js';
 import { briefDate } from '../src/tools/hints.js';
 import { sampleMessageRow } from './_fixtures.js';
 
@@ -66,15 +61,8 @@ const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> =
 let cache: OFWCache;
 let client: OFWClient;
 
-function registerAll(server: Parameters<Parameters<typeof createTestHarness>[0]>[0]): void {
-  const cacheProvider = (): CacheStore => cache;
-  const io = new NodeAttachmentIO();
-  registerHealthcheckTools(server, client);
-  registerUserTools(server, client);
-  registerMessageTools(server, client, cacheProvider, io);
-  registerCalendarTools(server, client, io);
-  registerExpenseTools(server, client, io);
-  registerJournalTools(server, client);
+function registerAll(server: Parameters<typeof registerAllTools>[0]): void {
+  registerAllTools(server, client, (): CacheStore => cache);
 }
 
 async function harness(): Promise<TestHarness> {

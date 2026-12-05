@@ -4,7 +4,7 @@
   "version": "2.30.0",
   "description": "OurFamilyWizard co-parenting tools for Claude — messages, calendar, expenses, and journal via MCP",
   "author": {
-    "name": "Chris Chall"
+    "name": "Chris Hall"
   },
   "homepage": "https://github.com/chrischall/ofw-mcp",
   "repository": "https://github.com/chrischall/ofw-mcp",

@@ -1,14 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import type { McpServer } from '@modelcontextprotocol/server';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerUserTools } from '../src/tools/user.js';
-import { registerMessageTools } from '../src/tools/messages.js';
-import { registerCalendarTools } from '../src/tools/calendar.js';
-import { registerExpenseTools } from '../src/tools/expenses.js';
-import { registerJournalTools } from '../src/tools/journal.js';
-import { NodeAttachmentIO } from '../src/tools/attachments.js';
-import type { CacheStore } from '../src/cache/store.js';
-import type { OFWClient } from '../src/client.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { annotationProblems, listRegisteredTools, restoreEnvAfterEach } from '@chrischall/mcp-utils/test';
+import { registerAllTools } from './_registry.js';
 
 /**
  * Every tool says what it is, and what it says is pinned.
@@ -32,23 +24,7 @@ import type { OFWClient } from '../src/client.js';
  */
 interface Ann { readOnlyHint?: unknown; destructiveHint?: unknown; openWorldHint?: unknown }
 
-function registeredAnnotations(): Record<string, Ann | undefined> {
-  const seen: Record<string, Ann | undefined> = {};
-  const server = {
-    registerTool: (name: string, cfg: { annotations?: Ann }) => {
-      seen[name] = cfg.annotations;
-    },
-  } as unknown as McpServer;
-  const client = {} as OFWClient;
-  const cacheProvider = (): CacheStore => ({}) as CacheStore;
-  registerHealthcheckTools(server, client);
-  registerUserTools(server, client);
-  registerMessageTools(server, client, cacheProvider, new NodeAttachmentIO());
-  registerCalendarTools(server, client, new NodeAttachmentIO());
-  registerExpenseTools(server, client, new NodeAttachmentIO());
-  registerJournalTools(server, client);
-  return seen;
-}
+const served = () => listRegisteredTools((server) => registerAllTools(server));
 
 type Kind = 'read' | 'additive' | 'destructive';
 const kindOf = (a: Ann | undefined): Kind =>
@@ -100,48 +76,29 @@ const EXPECTED: Record<string, Kind> = {
 };
 
 describe('tool annotations', () => {
-  const KEYS = ['OFW_WRITE_MODE', 'OFW_EXPENSE_ONLY', 'OFW_EXPENSE_UPLOAD_ONLY'] as const;
-  const saved: Partial<Record<(typeof KEYS)[number], string | undefined>> = {};
+  restoreEnvAfterEach(['OFW_WRITE_MODE', 'OFW_EXPENSE_ONLY', 'OFW_EXPENSE_UPLOAD_ONLY']);
   beforeEach(() => {
-    for (const k of KEYS) saved[k] = process.env[k];
     // The full surface: the write tools are only registered in mode "all".
     process.env.OFW_WRITE_MODE = 'all';
     delete process.env.OFW_EXPENSE_ONLY;
     delete process.env.OFW_EXPENSE_UPLOAD_ONLY;
   });
-  afterEach(() => {
-    for (const k of KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
+
+  it('registers the full surface (guards against a registrar being dropped here)', async () => {
+    expect((await served()).map((t) => t.name).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 
-  it('registers the full surface (guards against a registrar being dropped here)', () => {
-    expect(Object.keys(registeredAnnotations()).sort()).toEqual(Object.keys(EXPECTED).sort());
+  it('meets the fleet annotation rules: boolean readOnly/openWorld, an explicit destructiveHint on every write, no destructive or non-idempotent read', async () => {
+    expect(annotationProblems(await served())).toEqual([]);
   });
 
-  it('sets an explicit boolean destructiveHint on every write', () => {
-    const undeclared = Object.entries(registeredAnnotations())
-      .filter(([, a]) => a?.readOnlyHint !== true && typeof a?.destructiveHint !== 'boolean')
-      .map(([name]) => name);
-    expect(undeclared).toEqual([]);
+  it('sets openWorldHint true on every tool (all of them reach ourfamilywizard.com)', async () => {
+    expect((await served()).filter((t) => t.annotations?.openWorldHint !== true).map((t) => t.name)).toEqual([]);
   });
 
-  it('never lets a read claim to be destructive', () => {
-    const contradictory = Object.entries(registeredAnnotations())
-      .filter(([, a]) => a?.readOnlyHint === true && a?.destructiveHint === true)
-      .map(([name]) => name);
-    expect(contradictory).toEqual([]);
-  });
-
-  it('sets an explicit boolean openWorldHint on every tool (all of them reach ourfamilywizard.com)', () => {
-    const ann = registeredAnnotations();
-    expect(Object.entries(ann).filter(([, a]) => a?.openWorldHint !== true).map(([n]) => n)).toEqual([]);
-  });
-
-  it('classifies each tool by the inverse test', () => {
-    const ann = registeredAnnotations();
-    const actual = Object.fromEntries(Object.keys(EXPECTED).map((n) => [n, kindOf(ann[n])]));
+  it('classifies each tool by the inverse test', async () => {
+    const tools = await served();
+    const actual = Object.fromEntries(tools.map((t) => [t.name, kindOf(t.annotations as Ann | undefined)]));
     expect(actual).toEqual(EXPECTED);
   });
 });
