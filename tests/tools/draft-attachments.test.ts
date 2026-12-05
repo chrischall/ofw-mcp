@@ -332,7 +332,7 @@ describe('recipients and draft identity', () => {
     // The fake echoes no recipients on drafts; seed what OFW kept, as observed live.
     f.messages.get(first.id)!.recipients = [{ user: { userId: COPARENT, name: 'Pat Doe' } }];
     await call('ofw_save_draft', { subject: 's', body: 'v2', messageId: first.id, expectedRevision: draftRevision({ subject: 's', body: 'v1', recipients: [{ userId: COPARENT, name: 'Pat Doe', viewedAt: null }], replyToId: null }) });
-    const posts = messagePosts(f) as Array<{ recipientIds: number[] }>;
+    const posts = messagePosts(f) as unknown as Array<{ recipientIds: number[] }>;
     expect(posts[1]!.recipientIds).toEqual([COPARENT]);
   });
 
@@ -342,7 +342,7 @@ describe('recipients and draft identity', () => {
     const first = (await call('ofw_save_draft', { subject: 's', body: 'v1' })).body;
     f.messages.get(first.id)!.recipients = [{ user: { userId: COPARENT, name: 'Pat Doe' } }];
     await call('ofw_save_draft', { subject: 's', body: 'v2', messageId: first.id, recipientIds: [], force: true });
-    expect((messagePosts(f) as Array<{ recipientIds: number[] }>)[1]!.recipientIds).toEqual([]);
+    expect((messagePosts(f) as unknown as Array<{ recipientIds: number[] }>)[1]!.recipientIds).toEqual([]);
   });
 
   it('a draft with no known lineage says why its draftKey is null; an inferred one says so', async () => {

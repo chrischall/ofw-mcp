@@ -23,7 +23,21 @@ import type {
   CacheStore, MessageRow, DraftRow, UpsertAttachmentInput, AttachmentRow,
 } from '../../src/cache/store.js';
 
-type ToolHandler = (args: Record<string, unknown>) => Promise<{ content: Array<{ type: string; text: string }> }>;
+// A test-side VIEW of a result, loose on purpose: results carry text, image
+// and resource blocks plus isError/resultType, and handlers take the request
+// context as a 2nd arg. Every block field is typed present so assertions can
+// read whichever one the case expects without narrowing first.
+type ContentBlock = {
+  type: string;
+  text: string;
+  data: string;
+  mimeType: string;
+  resource: { uri: string; mimeType: string; text: string; blob: string };
+};
+type ToolHandler = (
+  args: Record<string, unknown>,
+  ctx?: unknown,
+) => Promise<{ content: ContentBlock[]; isError?: boolean; resultType?: string }>;
 
 let handlers: Map<string, ToolHandler>;
 let tmpDir: string;
@@ -2280,8 +2294,8 @@ describe('ofw_save_draft — threading & field preservation (Defects 1 & 3)', ()
 
     expect(result.content[0].text).not.toMatch(/WARNING/);
     const parsed = trailingJson(result.content[0].text);
-    expect(parsed.attachments.onDraft).toEqual([5]);
-    expect(parsed.attachments.held).toEqual([{ fileId: 6, fileName: null, held: true }]);
+    expect((parsed.attachments as { onDraft: number[]; held: unknown[] }).onDraft).toEqual([5]);
+    expect((parsed.attachments as { onDraft: number[]; held: unknown[] }).held).toEqual([{ fileId: 6, fileName: null, held: true }]);
   });
 
   it('names the rewritten thread tip in the warning when a rewritten replyToId is then dropped', async () => {

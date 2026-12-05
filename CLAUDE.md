@@ -5,11 +5,13 @@ MCP server for OurFamilyWizard (OFW). Reads/writes messages, calendar, expenses,
 ## Commands
 
 ```bash
-npm run build        # tsc → dist/, then esbuild bundle → dist/bundle.js
-npm test             # tsc typecheck + vitest run (all tests)
+npm run build        # tsc → dist/, then mcp-utils-bundle → dist/bundle.js
+npm test             # tsc typecheck (src + tests, tsconfig.test.json) + vitest run
 npm run test:watch   # vitest in watch mode
 npm run dev          # node --env-file=.env dist/index.js (requires built dist)
 ```
+
+`tsconfig.json` / `tsconfig.test.json` / `vitest.config.ts` are the mcp-utils presets (`tsconfig/base.json`, `tsconfig/test.json`, `defineFleetConfig`). The bundle passes `--no-zod-alias`: this repo imports `zod` (ESM) and the SDK's `zod/v4` resolves to the same ESM copy, so aliasing `zod/v4` to the CommonJS build would inline a SECOND zod (~1 MB, 2.29 → 3.30 MB) for nothing. Without the alias the output is byte-identical to the old esbuild one-liner.
 
 `dist/` is gitignored — it is produced at build/release time and shipped in the npm package (`package.json` `files`).
 

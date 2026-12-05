@@ -1,0 +1,1 @@
+{ "extends": "@chrischall/mcp-utils/tsconfig/test.json" }

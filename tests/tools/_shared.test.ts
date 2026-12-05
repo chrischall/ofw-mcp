@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { textOf } from '@chrischall/mcp-utils/test';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { OFWClient } from '../../src/client.js';
@@ -13,7 +14,7 @@ describe('jsonResponse', () => {
     const result = jsonResponse({ foo: 'bar', n: 1 });
     expect(result.content).toHaveLength(1);
     expect(result.content[0].type).toBe('text');
-    expect(result.content[0].text).toBe('{"foo":"bar","n":1}');
+    expect(textOf(result)).toBe('{"foo":"bar","n":1}');
   });
 
   it('never touches whitespace INSIDE a value — a message body is content', () => {
@@ -21,14 +22,14 @@ describe('jsonResponse', () => {
     // collapse the blank line between paragraphs of every OFW message, which
     // is most of what this server returns.
     const body = 'Line one.\n\n  Indented continuation.\n\nThanks   ';
-    const text = jsonResponse({ body }).content[0].text;
+    const text = textOf(jsonResponse({ body }));
     expect(JSON.parse(text).body).toBe(body);
     expect(text.split('\n')).toHaveLength(1);
   });
 
   it('serializes arrays and nested objects', () => {
     const result = jsonResponse([{ a: 1 }, { a: 2 }]);
-    expect(JSON.parse(result.content[0].text)).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(JSON.parse(textOf(result))).toEqual([{ a: 1 }, { a: 2 }]);
   });
 });
 
