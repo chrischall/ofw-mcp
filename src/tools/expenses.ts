@@ -6,7 +6,7 @@ import { jsonErrorResponse, jsonResponse, requestWrite, UnconfirmedWriteError, u
 import { CONFIRM_NOTE, confirmTokenParam, confirmWrite, stateRevision } from './_confirm.js';
 import { readUpstreamPaging } from './pagination.js';
 import { getExpenseUploadOnly, getWriteMode } from '../config.js';
-import { parseLenient } from '@chrischall/mcp-utils';
+import { isRecord, messageOf, parseLenient } from '@chrischall/mcp-utils';
 import { RECEIPT_HOST_SUFFIX } from '../protocol.js';
 import { registerExpenseReimbursementTool } from './expense-reimbursement.js';
 import { familyMeta } from './hints.js';
@@ -164,8 +164,6 @@ const ARG_FOR: Record<ExpenseField, string> = {
   children: 'children', isPrivate: 'privateExpense', description: 'description', fileIds: 'receiptFileId',
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 const positiveInt = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
 /** A user/file id given as a bare number or as `{userId}` / `{fileId}` / `{id}`. */
@@ -461,7 +459,7 @@ export function registerExpenseTools(
       const raw = await client.request('GET', path);
       current = readExpenseState(parseLenient(z.looseObject({}), raw, { label: 'ofw-mcp', context: `GET ${path}` }));
     } catch (e) {
-      readError = e instanceof Error ? e.message : String(e);
+      readError = messageOf(e);
     }
 
     const merged: Partial<ExpenseState> = { ...current, ...supplied };
@@ -565,7 +563,7 @@ export function registerExpenseTools(
         }
       }
     } catch (e) {
-      warnings.push(`The update was accepted but could not be read back to verify it (${e instanceof Error ? e.message : String(e)}); check ${checkIn}.`);
+      warnings.push(`The update was accepted but could not be read back to verify it (${messageOf(e)}); check ${checkIn}.`);
     }
 
     return jsonResponse({

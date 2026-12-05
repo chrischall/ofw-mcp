@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { textOf } from '@chrischall/mcp-utils/test';
 import { OFWCache } from '../../src/cache/node.js';
 import type { CacheStore, FolderName } from '../../src/cache/store.js';
 import { markFolderVerified, setDraftsCacheStatus } from '../../src/sync.js';
@@ -237,7 +238,7 @@ describe('freshness block zone consistency (contract)', () => {
 
     // Route it through the real response seam, as a tool would.
     const { jsonResponse } = await import('../../src/tools/_shared.js');
-    const payload = JSON.parse(jsonResponse({ freshness }).content[0].text as string);
+    const payload = JSON.parse(textOf(jsonResponse({ freshness })));
 
     const stamps = collectTimestamps(payload);
     expect(stamps.length).toBeGreaterThan(1); // asOf AND lastServerSyncAt at minimum
@@ -252,8 +253,8 @@ describe('freshness block zone consistency (contract)', () => {
     const freshness = await buildFreshness(store, { source: 'cache', folders: ['inbox'], now: NOW });
     const { jsonResponse, jsonErrorResponse } = await import('../../src/tools/_shared.js');
 
-    const ok = JSON.parse(jsonResponse({ freshness }).content[0].text as string);
-    const refused = JSON.parse(jsonErrorResponse({ error: 'UNVERIFIED_EMPTY', freshness }).content[0].text as string);
+    const ok = JSON.parse(textOf(jsonResponse({ freshness })));
+    const refused = JSON.parse(textOf(jsonErrorResponse({ error: 'UNVERIFIED_EMPTY', freshness })));
 
     expect(refused.freshness.asOf).toBe(ok.freshness.asOf);
     expect(refused.freshness.lastServerSyncAt).toBe(ok.freshness.lastServerSyncAt);

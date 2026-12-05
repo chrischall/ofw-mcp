@@ -96,6 +96,11 @@ describe('getAttachmentsDir', () => {
     process.env.OFW_ATTACHMENTS_DIR = '/custom/attachments';
     expect(getAttachmentsDir()).toBe('/custom/attachments');
   });
+
+  it('treats an unexpanded mcpb placeholder as unset', () => {
+    process.env.OFW_ATTACHMENTS_DIR = '${user_config.ofw_attachments_dir}';
+    expect(getAttachmentsDir()).toBe(join(homedir(), 'Downloads', 'ofw-mcp'));
+  });
 });
 
 describe('getUploadDir', () => {
@@ -125,6 +130,12 @@ describe('getUploadDir', () => {
     expect(getUploadDir()).toBe(join(homedir(), 'Downloads', 'ofw-mcp'));
     process.env.OFW_UPLOAD_DIR = ' /outbox ';
     expect(getUploadDir()).toBe('/outbox');
+  });
+
+  it('treats an unexpanded mcpb placeholder as unset', () => {
+    process.env.OFW_UPLOAD_DIR = '${user_config.ofw_upload_dir}';
+    process.env.OFW_ATTACHMENTS_DIR = '${user_config.ofw_attachments_dir}';
+    expect(getUploadDir()).toBe(join(homedir(), 'Downloads', 'ofw-mcp'));
   });
 });
 

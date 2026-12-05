@@ -229,7 +229,7 @@ describe('uploadPending', () => {
     const key = mintUploadSlot(STORE, { filename: 'a.jpg' }).blobKey;
     c.blobs.set(key, JPEG);
     const stale: PendingAttachment = { fileName: 'a.jpg', mimeType: 'image/jpeg', sizeBytes: 6, sha256: '0'.repeat(64), blobKey: key };
-    await expect(uploadPending([stale], { client: c.client, cache: c.cache, store: STORE, nothingWas: 'sent' }))
+    await expect(uploadPending([stale], { client: c.client, cache: c.cache, store: STORE, nothingWas: 'sent', shareClass: 'PRIVATE' }))
       .rejects.toThrow(/a\.jpg changed in the upload store after it was previewed\. Nothing was sent\.$/);
     expect(c.client.request).not.toHaveBeenCalled();
   });
@@ -240,7 +240,7 @@ describe('uploadPending', () => {
     c.blobs.set(key, JPEG);
     const out = await uploadPending(
       [{ fileName: 'a.jpg', mimeType: null, sizeBytes: null, sha256: null, blobKey: key }],
-      { client: c.client, cache: c.cache, store: STORE, nothingWas: 'saved' },
+      { client: c.client, cache: c.cache, store: STORE, nothingWas: 'saved', shareClass: 'PRIVATE' },
     );
     expect(out.uploaded.map((u) => u.fileId)).toEqual([100]);
     expect(out.warnings[0]).toMatch(/a\.jpg was uploaded \(fileId 100\).*could not be deleted.*HTTP 500/);

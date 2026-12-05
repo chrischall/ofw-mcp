@@ -148,7 +148,7 @@ describe('normalizeTimestampsInValue', () => {
   });
 
   it('pairs every timestamp with a weekday-bearing display value', () => {
-    const out = normalizeTimestampsInValue({ sentAt: '2026-07-27T23:31:09' }, ET);
+    const out = normalizeTimestampsInValue<Record<string, string>>({ sentAt: '2026-07-27T23:31:09' }, ET);
     expect(out.sentAtDisplay).toContain('Mon');
     expect(out.sentAtDisplay).toContain('Jul 27');
     expect(out.sentAtDisplay).toContain('11:31 PM');
@@ -156,7 +156,7 @@ describe('normalizeTimestampsInValue', () => {
 
   // The harm: a 10:38 PM ET send must never surface on the next calendar day.
   it('never reports a late-evening send on the following day', () => {
-    const out = normalizeTimestampsInValue({ sentAt: '2026-07-27T22:38:00' }, ET);
+    const out = normalizeTimestampsInValue<Record<string, string>>({ sentAt: '2026-07-27T22:38:00' }, ET);
     expect(out.sentAt.startsWith('2026-07-27')).toBe(true);
     expect(out.sentAtDisplay).toContain('Jul 27');
   });
@@ -200,7 +200,7 @@ describe('normalizeTimestampsInValue', () => {
   });
 
   it('DISPLAY_TZ shifts display fields and the offset, nothing else', () => {
-    const payload = { id: 1, subject: 'S', sentAt: '2026-07-27T23:31:09' };
+    const payload: Record<string, unknown> = { id: 1, subject: 'S', sentAt: '2026-07-27T23:31:09' };
     const et = normalizeTimestampsInValue(payload, ET);
     const pt = normalizeTimestampsInValue(payload, 'America/Los_Angeles');
     expect(et.sentAt).not.toBe(pt.sentAt);
@@ -248,7 +248,7 @@ describe('normalizeTimestampsInValue', () => {
   });
 
   it('is idempotent — re-normalizing changes nothing', () => {
-    const once = normalizeTimestampsInValue({ sentAt: '2026-07-27T23:31:09' }, ET);
+    const once = normalizeTimestampsInValue<Record<string, string>>({ sentAt: '2026-07-27T23:31:09' }, ET);
     expect(normalizeTimestampsInValue(once, ET)).toEqual(once);
   });
 

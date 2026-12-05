@@ -11,7 +11,8 @@ import { resolve } from 'node:path';
 import { NodeAttachmentIO, resolveSaveDest, type AttachmentIO } from './attachments.js';
 import { buildCalendarIcs, CALENDAR_ITEM_TYPES, filterCalendarTypes } from './calendar-ics.js';
 import { formatInstant, resolveTimeZoneArg } from '../timestamps.js';
-import { briefDate, briefLine, briefPage, briefResult, familyMeta } from './hints.js';
+import { briefLine, briefResult, isRecord } from '@chrischall/mcp-utils';
+import { briefDate, familyMeta } from './hints.js';
 
 // OFW's real event-write API (reverse-engineered from the web app bundle):
 //   POST   /pub/v3/events                       create — 201 with the full event
@@ -220,18 +221,14 @@ export function calendarBriefLines(data: unknown, timeZone: string): string[] {
     const start = isRecord(item.startDate) ? item.startDate.dateTime : undefined;
     if (item.type === 'TRANSITION') {
       const to = isRecord(item.transitionEndParent) ? item.transitionEndParent.name : undefined;
-      return briefLine(typeof to === 'string' && to ? `Custody handoff to ${to}` : 'Custody handoff', briefDate(start, timeZone), 'handoff');
+      return briefLine({ title: typeof to === 'string' && to ? `Custody handoff to ${to}` : 'Custody handoff', date: briefDate(start, timeZone), status: 'handoff' });
     }
     const title = typeof item.title === 'string' ? item.title : '';
     if (item.allDay === true) {
-      return briefLine(title, briefDate(typeof start === 'string' ? start.slice(0, 10) : undefined, timeZone), 'all day');
+      return briefLine({ title, date: briefDate(typeof start === 'string' ? start.slice(0, 10) : undefined, timeZone), status: 'all day' });
     }
-    return briefLine(title, briefDate(start, timeZone), item.type === 'CONNECTED_EVENT' ? 'outside calendar' : 'event');
+    return briefLine({ title, date: briefDate(start, timeZone), status: item.type === 'CONNECTED_EVENT' ? 'outside calendar' : 'event' });
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function registerCalendarTools(
@@ -261,10 +258,9 @@ export function registerCalendarTools(
     const timeZone = resolveTimeZoneArg(args.timeZone);
     if (args.view === 'brief') {
       const data = filterCalendarTypes(await readDetailedCalendar(client, args.startDate, args.endDate), args.types);
-      return briefResult(
-        briefPage(calendarBriefLines(data, timeZone)),
-        'Event titles and parent names are written by your co-parent, other OurFamilyWizard users or an outside calendar.',
-      );
+      return briefResult(calendarBriefLines(data, timeZone), {
+        whoWrote: 'Event titles and parent names are written by your co-parent, other OurFamilyWizard users or an outside calendar.',
+      });
     }
     const ics = args.format === 'ics';
     const raw = await (ics || args.detailed

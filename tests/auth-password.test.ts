@@ -180,7 +180,7 @@ describe('loginWithPassword — JSON response without a token', () => {
         headers: { 'content-type': 'application/json' },
       },
     ]);
-    const err = await loginWithPassword('u', 'p').catch((e: unknown) => e as Error);
+    const err = await loginWithPassword('u', 'p').then(() => { throw new Error('expected a rejection'); }, (e: unknown) => e as Error);
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toContain('challengeId');
     expect(err.message).toContain('Verification code required');

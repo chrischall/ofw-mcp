@@ -1,9 +1,11 @@
 import {
   EdgeBlockedError,
+  assertNotEdgeBlocked,
   detectEdgeBlock,
   loadDotenvSafely,
   parseContentDispositionFilename,
   parseBoolEnv,
+  readIntEnv,
   redactSecrets,
   withAmbientCancellation,
 } from '@chrischall/mcp-utils';
@@ -57,10 +59,8 @@ function debugBody(text: string): string {
 // and ofw_save_draft. Each retry (401/429 replay) gets its own fresh window.
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 function getRequestTimeoutMs(): number {
-  const raw = process.env.OFW_REQUEST_TIMEOUT_MS;
-  if (typeof raw !== 'string' || raw.trim().length === 0) return DEFAULT_REQUEST_TIMEOUT_MS;
-  const n = Number(raw.trim());
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_REQUEST_TIMEOUT_MS;
+  // Unset, junk, non-integer or < 1 → the default.
+  return readIntEnv('OFW_REQUEST_TIMEOUT_MS', { default: DEFAULT_REQUEST_TIMEOUT_MS, min: 1 })!;
 }
 
 // Sentinel "refresh token" handed to the shared TokenManager. OFW has no
@@ -254,10 +254,10 @@ export class OFWClient {
           }
           if (!response.ok) {
             const errorBody = await response.text();
-            const edge = detectEdgeBlock({ body: errorBody, headers: response.headers, status: response.status });
-            if (edge !== null) {
-              throw new EdgeBlockedError(response.status, edge.vendor, { service: 'OurFamilyWizard', method, path });
-            }
+            assertNotEdgeBlocked(
+              { body: errorBody, headers: response.headers, status: response.status },
+              { service: 'OurFamilyWizard', method, path },
+            );
             const safeBody = redactSecrets(errorBody).replace(/\s+/g, ' ').trim().slice(0, 4000);
             throw new Error(
               `OFW API error: ${response.status} ${response.statusText} for ${method} ${path}` +

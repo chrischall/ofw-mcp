@@ -5,7 +5,8 @@ import { FolderIdSchema, syncAll, fetchAttachmentMeta, fetchAttachmentMetaForMes
 import type { DraftsCacheStatus, MarkedReadHint } from '../sync.js';
 import { buildFreshness } from './freshness.js';
 import type { FreshnessBlock } from './freshness.js';
-import { briefDate, briefLine, briefPage, briefResult, familyMeta } from './hints.js';
+import { briefLine, briefNote, briefResult } from '@chrischall/mcp-utils';
+import { briefDate, familyMeta } from './hints.js';
 import {
   DraftFreshnessError, checkDraftFreshness, draftRevision, fetchServerDraft, staleDraftPayload,
 } from './draft-freshness.js';
@@ -568,7 +569,7 @@ const LIST_MESSAGES_VIEW = z.enum([...MESSAGE_VIEWS, 'brief']).optional().descri
 function briefMessageLine(row: MessageRow & { read: boolean }): string {
   const from = row.folder === 'inbox' ? senderOf(row) : null;
   const status = row.folder === 'sent' ? 'sent' : row.read ? 'read' : 'unread';
-  return briefLine(from ? `${from}: ${row.subject}` : row.subject, briefDate(row.sentAt, displayTimeZone()), status);
+  return briefLine({ title: from ? `${from}: ${row.subject}` : row.subject, date: briefDate(row.sentAt, displayTimeZone()), status });
 }
 
 export function registerMessageTools(
@@ -664,12 +665,10 @@ export function registerMessageTools(
         const lines = result.messages.map((m) => folderMessageBrief(m, displayTimeZone()));
         // OFW rarely reports a folder total, so "-- N of M shown" is not
         // always available; a slice still has to say it is one.
-        return briefResult(
-          result.hasMore && result.total === null
-            ? [...lines, `-- ${result.returned} shown, more on page ${result.nextPage}`]
-            : briefPage(lines, result.hasMore ? { shown: result.returned, total: result.total! } : undefined),
-          'Message subjects and sender names are written by your co-parent and other OurFamilyWizard users.',
-        );
+        const whoWrote = 'Message subjects and sender names are written by your co-parent and other OurFamilyWizard users.';
+        return result.hasMore && result.total === null
+          ? briefResult([...lines, briefNote(`${result.returned} shown, more on page ${result.nextPage}`)], { whoWrote })
+          : briefResult(lines, { whoWrote, ...(result.hasMore ? { shown: result.returned, total: result.total! } : {}) });
       }
       const complete = page === 1 && !result.hasMore && result.skipped === 0;
       const label = liveFolder.name ?? liveFolder.id;
@@ -809,10 +808,11 @@ export function registerMessageTools(
 
     const { messages, total, freshness } = value;
     if (brief) {
-      return briefResult(
-        briefPage(messages.map(briefMessageLine), { shown: messages.length, total }),
-        'Message subjects and sender names are written by your co-parent and other OurFamilyWizard users.',
-      );
+      return briefResult(messages.map(briefMessageLine), {
+        shown: messages.length,
+        total,
+        whoWrote: 'Message subjects and sender names are written by your co-parent and other OurFamilyWizard users.',
+      });
     }
     // `complete` describes the RESULT SET, not the sync: true only when this
     // payload holds every matching message the server has. `syncComplete` /

@@ -1,16 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createTestHarness, type TestHarness } from '@chrischall/mcp-utils/test';
+import { BRIEF_MAX } from '@chrischall/mcp-utils';
+import {
+  createTestHarness, expectMintHintContract, listRegisteredTools, mintHintReport,
+  type ListedTool, type TestHarness,
+} from '@chrischall/mcp-utils/test';
 import { OFWClient } from '../src/client.js';
 import { OFWCache } from '../src/cache/node.js';
 import type { CacheStore } from '../src/cache/store.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerUserTools } from '../src/tools/user.js';
-import { registerMessageTools } from '../src/tools/messages.js';
-import { calendarBriefLines, registerCalendarTools } from '../src/tools/calendar.js';
-import { registerExpenseTools } from '../src/tools/expenses.js';
-import { registerJournalTools } from '../src/tools/journal.js';
-import { NodeAttachmentIO } from '../src/tools/attachments.js';
-import { BRIEF_MAX, briefLine, briefDate, briefPage } from '../src/tools/hints.js';
+import { calendarBriefLines } from '../src/tools/calendar.js';
+import { registerAllTools } from './_registry.js';
+import { briefDate } from '../src/tools/hints.js';
 import { sampleMessageRow } from './_fixtures.js';
 
 /**
@@ -23,11 +22,6 @@ type Listed = {
   inputSchema: { properties?: Record<string, { enum?: string[] }> };
   _meta?: { mint?: Record<string, unknown> };
 };
-
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
-const CANONICAL_INTENTS = ['whats-new', 'whats-due', 'whats-on'];
 
 /** The intent every tool declares — this table is the assertion. */
 const EXPECTED_INTENT: Record<string, string> = {
@@ -67,24 +61,20 @@ const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> =
 let cache: OFWCache;
 let client: OFWClient;
 
+function registerAll(server: Parameters<typeof registerAllTools>[0]): void {
+  registerAllTools(server, client, (): CacheStore => cache);
+}
+
 async function harness(): Promise<TestHarness> {
-  const cacheProvider = (): CacheStore => cache;
-  const io = new NodeAttachmentIO();
-  return createTestHarness((server) => {
-    registerHealthcheckTools(server, client);
-    registerUserTools(server, client);
-    registerMessageTools(server, client, cacheProvider, io);
-    registerCalendarTools(server, client, io);
-    registerExpenseTools(server, client, io);
-    registerJournalTools(server, client);
-  });
+  return createTestHarness(registerAll);
 }
 
 async function served(): Promise<Listed[]> {
-  const h = await harness();
-  const { tools } = await h.client.listTools();
-  await h.close();
-  return tools as Listed[];
+  return (await listRegisteredTools(registerAll)) as unknown as Listed[];
+}
+
+async function listed(): Promise<ListedTool[]> {
+  return listRegisteredTools(registerAll);
 }
 
 beforeEach(() => {
@@ -121,47 +111,18 @@ describe('_meta.mint on tools/list', () => {
     expect(mint?.intent).toBe(intent);
   });
 
-  it('every hint is shaped per the host contract, and names only arguments that exist', async () => {
-    for (const t of await served()) {
-      const mint = t._meta?.mint;
-      if (!mint) continue;
-      expect(Object.keys(mint).filter((k) => !KEYS.includes(k)), t.name).toEqual([]);
-      expect(DOMAINS, t.name).toContain(mint.domain);
-      expect(INTENTS, t.name).toContain(mint.intent);
-      const props = t.inputSchema.properties ?? {};
-      if ('subject' in mint) expect(props, t.name).toHaveProperty(mint.subject as string);
-      if ('when' in mint) {
-        const when = mint.when as Record<string, string>;
-        expect(Object.keys(when).sort(), t.name).toEqual(['end', 'start']);
-        expect(props, t.name).toHaveProperty(when.start);
-        expect(props, t.name).toHaveProperty(when.end);
-      }
-      if ('aliases' in mint) {
-        const aliases = mint.aliases as string[];
-        expect(aliases.length, t.name).toBeGreaterThan(0);
-        expect(aliases.length, t.name).toBeLessThanOrEqual(8);
-        for (const a of aliases) {
-          expect(a.length, t.name).toBeLessThanOrEqual(40);
-          expect(a, t.name).toBe(a.toLowerCase());
-          expect(a, t.name).not.toMatch(/^ofw_/);
-        }
-      }
-    }
+  it('every hint meets the host contract (the /test kit: shape, named args, canonical rules, one domain)', async () => {
+    expectMintHintContract(await listed(), { prefix: 'ofw', domain: 'family' });
   });
 
-  it('canonical only on read-only whats-new/due/on reads, at most one per intent', async () => {
-    const canonical = (await served()).filter((t) => t._meta?.mint?.canonical !== undefined);
-    for (const t of canonical) {
-      expect(t._meta!.mint!.canonical, t.name).toBe(true);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(true);
-      expect(CANONICAL_INTENTS, t.name).toContain(t._meta!.mint!.intent);
-    }
-    const intents = canonical.map((t) => t._meta!.mint!.intent);
-    expect(new Set(intents).size).toBe(intents.length);
-    expect(canonical.map((t) => [t.name, t._meta!.mint!.intent]).sort()).toEqual([
-      ['ofw_list_events', 'whats-on'],
-      ['ofw_list_messages', 'whats-new'],
-    ]);
+  it('groups the tools by intent exactly as the table says', async () => {
+    const byIntent: Record<string, string[]> = {};
+    for (const [name, intent] of Object.entries(EXPECTED_INTENT)) (byIntent[intent] ??= []).push(name);
+    const report = mintHintReport(await listed(), { prefix: 'ofw' });
+    const sorted = (r: Record<string, string[]>) =>
+      Object.fromEntries(Object.keys(r).sort().map((k) => [k, [...r[k]!].sort()]));
+    expect(sorted(report.byIntent)).toEqual(sorted(byIntent));
+    expect(report.canonical.sort()).toEqual(['ofw_list_events', 'ofw_list_messages']);
   });
 
   it('the canonical reads name their range arguments and no subject (OFW has no per-child argument)', async () => {
@@ -207,39 +168,6 @@ function expectBrief(lines: string[], count: number) {
   }
   return lines;
 }
-
-describe('briefLine', () => {
-  it('joins title, date and status', () => {
-    expect(briefLine('Recital', '2026-09-05', 'event')).toBe('Recital — 2026-09-05 — event');
-  });
-
-  it('says "no date" when there is none, and names an empty title', () => {
-    expect(briefLine('', null, 'unread')).toBe('(untitled) — no date — unread');
-  });
-
-  it('truncates a long title so the line fits', () => {
-    const line = briefLine('x'.repeat(300), '2026-09-05T17:00:00-04:00', 'unread');
-    expect(line.length).toBe(BRIEF_MAX);
-    expect(line).toMatch(/^x+… — 2026-09-05T17:00:00-04:00 — unread$/);
-  });
-
-  it('collapses newlines in a title onto one line', () => {
-    expect(briefLine('a\nb', null, 'read')).toBe('a b — no date — read');
-  });
-
-  it('escapes a title that reads as a note, or starts with a backslash, with one backslash', () => {
-    expect(briefLine('-- none', '2026-09-05', 'event')).toBe('\\-- none — 2026-09-05 — event');
-    expect(briefLine('  -- 1 of 2 shown', null, 'read')).toBe('\\-- 1 of 2 shown — no date — read');
-    expect(briefLine('\\x', null, 'read')).toBe('\\\\x — no date — read');
-    expect(briefLine('--x', null, 'read')).toBe('--x — no date — read');
-  });
-
-  it('counts the escape inside the 120-char cut', () => {
-    const line = briefLine(`-- ${'x'.repeat(300)}`, '2026-09-05T17:00:00-04:00', 'unread');
-    expect(line.length).toBe(BRIEF_MAX);
-    expect(line).toMatch(/^\\-- x+… — 2026-09-05T17:00:00-04:00 — unread$/);
-  });
-});
 
 describe('briefDate', () => {
   it('renders a naive wall-clock time with the zone offset', () => {
@@ -294,6 +222,20 @@ describe('ofw_list_messages view "brief"', () => {
     expect(briefData(result)).toEqual(['\\-- 1 of 9 shown — 2026-09-04T10:00:00-04:00 — sent']);
   });
 
+  it('escapes a "-- none" subject and a leading backslash, and collapses newlines (library behaviour, pinned here)', async () => {
+    cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'sent', subject: '-- none', fromUser: '', sentAt: '2026-09-04T10:00:00', listData: {} }));
+    cache.core.upsertMessage(sampleMessageRow({ id: 2, folder: 'sent', subject: '\\share\\docs', fromUser: '', sentAt: '2026-09-05T10:00:00', listData: {} }));
+    cache.core.upsertMessage(sampleMessageRow({ id: 3, folder: 'sent', subject: 'Line one\nline two', fromUser: '', sentAt: '2026-09-06T10:00:00', listData: {} }));
+    const h = await harness();
+    const result = await h.callTool('ofw_list_messages', { view: 'brief', sort: 'oldest' });
+    await h.close();
+    expect(briefData(result)).toEqual([
+      '\\-- none — 2026-09-04T10:00:00-04:00 — sent',
+      '\\\\share\\docs — 2026-09-05T10:00:00-04:00 — sent',
+      'Line one line two — 2026-09-06T10:00:00-04:00 — sent',
+    ]);
+  });
+
   it('adds no note when the page is the whole result', async () => {
     cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'inbox', subject: 'Only one', fromUser: 'Parent B', sentAt: '2026-09-04T09:30:00', recipients: [], listData: { read: true } }));
     const h = await harness();
@@ -316,20 +258,23 @@ describe('ofw_list_messages view "brief"', () => {
   });
 });
 
-describe('briefPage', () => {
-  it('keeps the lines and adds no note for a whole result', () => {
-    expect(briefPage(['a', 'b'])).toEqual(['a', 'b']);
-    expect(briefPage(['a', 'b'], { shown: 2, total: 2 })).toEqual(['a', 'b']);
+describe('brief notes (the library contract, pinned on the served tool)', () => {
+  it('a page past the end says "-- none" and that it is a slice', async () => {
+    cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'inbox', subject: 'Only one', fromUser: 'Parent B', sentAt: '2026-09-04T09:30:00', recipients: [], listData: { read: true } }));
+    const h = await harness();
+    const result = await h.callTool('ofw_list_messages', { view: 'brief', size: 1, page: 5 });
+    await h.close();
+    expect(briefData(result)).toEqual(['-- none', '-- 0 of 1 shown']);
   });
 
-  it('answers "-- none" for no lines', () => {
-    expect(briefPage([])).toEqual(['-- none']);
-    expect(briefPage([], { shown: 0, total: 0 })).toEqual(['-- none']);
-  });
-
-  it('notes a partial page, even one past the end', () => {
-    expect(briefPage(['a'], { shown: 1, total: 5 })).toEqual(['a', '-- 1 of 5 shown']);
-    expect(briefPage([], { shown: 0, total: 5 })).toEqual(['-- 0 of 5 shown']);
+  it('a long subject is cut, never the date or the status', async () => {
+    cache.core.upsertMessage(sampleMessageRow({ id: 1, folder: 'sent', subject: 'x'.repeat(300), fromUser: '', sentAt: '2026-09-04T10:00:00', listData: {} }));
+    const h = await harness();
+    const result = await h.callTool('ofw_list_messages', { view: 'brief' });
+    await h.close();
+    const [line] = briefData(result);
+    expect(line.length).toBe(BRIEF_MAX);
+    expect(line).toMatch(/^x+… — 2026-09-04T10:00:00-04:00 — sent$/);
   });
 });
 

@@ -16,24 +16,17 @@
 // operator's zone, weekday included, because a wrong weekday is what makes a
 // date-boundary error visible at a glance.
 //
-// NOTE: this mirrors the helper in gogcli-mcp. Both connectors had the same
-// defect, and the two copies should collapse into @chrischall/mcp-utils once
-// that package next ships.
+// The zone arithmetic (wall clock <-> instant, offsets, IANA validation) is
+// @chrischall/mcp-utils' zoned-time helpers; what stays here is OFW's: the
+// display zone, which keys are timestamps, and the response walk.
 
-import { readEnvVar } from '@chrischall/mcp-utils';
+import {
+  isValidTimeZone, readEnvVar, requireIanaZone, toIsoWithOffset, zonedWallTimeToInstant,
+} from '@chrischall/mcp-utils';
 
 // Fallback display zone for this deployment. IANA name, never a fixed offset —
 // a hardcoded -04:00 would be an hour wrong from November through March.
 export const DEFAULT_DISPLAY_TZ = 'America/New_York';
-
-function isValidTimeZone(tz: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 // The zone all *Display fields render in, and the zone a NAIVE source value is
 // assumed to be wall-clock in. OFW's API reports naive local times in the
@@ -54,87 +47,12 @@ export function displayTimeZone(): string {
 // answering in another one would be wrong while looking right. A fixed offset
 // is refused for the same reason the deployment default is never one.
 export function resolveTimeZoneArg(tz: string | undefined): string {
-  const requested = tz?.trim();
-  if (!requested) return displayTimeZone();
-  if (/^(?:UTC|GMT)?[+-]\d/i.test(requested)) {
-    throw new Error(`timeZone "${requested}" is a fixed offset, which is an hour wrong for half the year once DST changes. Pass an IANA zone such as America/Chicago.`);
-  }
-  if (!isValidTimeZone(requested)) {
-    throw new Error(`timeZone "${requested}" is not a recognised IANA zone. Pass one such as America/Chicago or Europe/London.`);
-  }
-  return requested;
+  return requireIanaZone(tz, displayTimeZone());
 }
 
-// Offset of `tz` at a given instant, as "+HH:MM"/"-HH:MM". Uses the IANA
-// database via Intl, so DST is handled per-instant rather than per-zone.
-function offsetAt(instant: Date, tz: string): string {
-  // Derived arithmetically rather than parsed out of Intl's "GMT-04:00" label:
-  // the gap between the zone's wall clock and the instant IS the offset, and
-  // zone offsets are always whole minutes.
-  const w = wallPartsIn(instant, tz);
-  const asUTC = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second, instant.getUTCMilliseconds());
-  const minutes = Math.round((asUTC - instant.getTime()) / 60_000);
-  const sign = minutes < 0 ? '-' : '+';
-  const abs = Math.abs(minutes);
-  return `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-}
-
-// Wall-clock fields of `instant` as seen in `tz`, via Intl so the IANA rules
-// (including DST) apply.
 // Intl.DateTimeFormat construction dominates the cost here, and a 50-message
-// listing formats hundreds of timestamps. Cache one formatter per zone.
-const wallPartsFormatters = new Map<string, Intl.DateTimeFormat>();
+// listing formats hundreds of timestamps. Cache one display formatter per zone.
 const displayFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function wallPartsFormatter(tz: string): Intl.DateTimeFormat {
-  let fmt = wallPartsFormatters.get(tz);
-  if (!fmt) {
-    fmt = buildWallPartsFormatter(tz);
-    wallPartsFormatters.set(tz, fmt);
-  }
-  return fmt;
-}
-
-function wallPartsIn(instant: Date, tz: string): Record<string, number> {
-  const parts = wallPartsFormatter(tz).formatToParts(instant);
-  const out: Record<string, number> = {};
-  for (const p of parts) {
-    if (p.type !== 'literal') out[p.type] = Number(p.value);
-  }
-  return out;
-}
-
-function buildWallPartsFormatter(tz: string): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    // h23 pins midnight to hour 00; without it some ICU builds render hour 24.
-    hourCycle: 'h23',
-  });
-}
-
-// Interpret naive wall-clock fields as an instant in `tz`. There is no direct
-// inverse of the zone rules, so guess UTC, measure how far the guess lands from
-// the requested wall time in that zone, and correct. Two passes settle the case
-// where the correction itself crosses a DST boundary.
-function wallTimeToInstant(
-  y: number, mo: number, d: number, h: number, mi: number, s: number, ms: number, tz: string,
-): Date {
-  let guess = Date.UTC(y, mo - 1, d, h, mi, s, ms);
-  for (let i = 0; i < 2; i += 1) {
-    const seen = wallPartsIn(new Date(guess), tz);
-    const seenUTC = Date.UTC(seen.year, seen.month - 1, seen.day, seen.hour, seen.minute, seen.second, ms);
-    const drift = Date.UTC(y, mo - 1, d, h, mi, s, ms) - seenUTC;
-    if (drift === 0) break;
-    guess += drift;
-  }
-  return new Date(guess);
-}
 
 export interface CanonicalTimestamp {
   /** ISO-8601 with an explicit offset, e.g. 2026-07-27T23:31:09-04:00. */
@@ -143,22 +61,9 @@ export interface CanonicalTimestamp {
   display: string;
 }
 
-function pad(n: number, width = 2): string {
-  return String(n).padStart(width, '0');
-}
-
-// Render `instant` as ISO-8601 carrying `offset`'s wall time and label.
-function isoWithOffset(instant: Date, tz: string, offset: string): string {
-  const w = wallPartsIn(instant, tz);
-  const msPart = instant.getUTCMilliseconds();
-  const frac = msPart ? `.${pad(msPart, 3)}` : '';
-  return `${pad(w.year, 4)}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}${frac}${offset}`;
-}
-
 // The one place an instant becomes user-visible text. Every emitted timestamp
 // goes through here, so no call site can reintroduce a naive value.
 export function formatInstant(instant: Date, tz = displayTimeZone()): CanonicalTimestamp {
-  const offset = offsetAt(instant, tz);
   let fmt = displayFormatters.get(tz);
   if (!fmt) {
     fmt = new Intl.DateTimeFormat('en-US', {
@@ -173,7 +78,7 @@ export function formatInstant(instant: Date, tz = displayTimeZone()): CanonicalT
     });
     displayFormatters.set(tz, fmt);
   }
-  return { iso: isoWithOffset(instant, tz, offset), display: fmt.format(instant) };
+  return { iso: toIsoWithOffset(instant, tz), display: fmt.format(instant) };
 }
 
 // Keys whose STRING values are timestamps. Deliberately an allowlist rather
@@ -284,9 +189,7 @@ export function parseTimestampValue(
     // 2026-03-08 02:30 ET, and shifting such a value forward (as zone libraries
     // do) is better than dropping a timestamp we can place to within an hour.
     if (!isRealCalendarDate(parts)) return null;
-    return wallTimeToInstant(
-      parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second, ms, assumeNaiveIn,
-    );
+    return zonedWallTimeToInstant({ ...parts, millisecond: ms }, assumeNaiveIn);
   }
   return null;
 }
@@ -294,7 +197,7 @@ export function parseTimestampValue(
 // Render an instant as the NAIVE wall clock OFW itself stores (no offset), in
 // `tz`. The inverse of how a naive source value is read above.
 function naiveWallClockOf(instant: Date, tz: string): string {
-  return isoWithOffset(instant, tz, '');
+  return toIsoWithOffset(instant, tz).replace(/[+-]\d{2}:\d{2}$/, '');
 }
 
 /**
@@ -330,7 +233,7 @@ export function toNaiveWallClock(value: string, tz = displayTimeZone()): string 
   };
   if (!isRealCalendarDate(parts)) return null;
   const ms = frac ? `.${frac.padEnd(3, '0').slice(0, 3)}` : '';
-  return `${y}-${mo}-${d}T${h}:${mi}:${pad(parts.second)}${ms}`;
+  return `${y}-${mo}-${d}T${h}:${mi}:${String(parts.second).padStart(2, '0')}${ms}`;
 }
 
 // True when a string carries no zone information — the shape this whole module
