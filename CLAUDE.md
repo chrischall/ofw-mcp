@@ -345,53 +345,16 @@ npm test           # tsc typecheck + vitest run — a green suite is not a
 
 `vitest.config.ts` enforces 100% line/branch/function/statement coverage on `src/**` (excluding `src/index.ts`, the stdio entry point). Failing coverage fails CI. No real API calls — `OFWClient.request` is mocked via `vi.spyOn`.
 
-## Publishing constraints
+## Publishing and versioning
 
-The MCP Registry's [server.schema.json](https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json) caps `server.json`'s `description` at **100 characters**. Values over that fail `mcp-publisher publish` with HTTP 422 (`validation failed: expected length <= 100, location: body.description`). The other description fields (`manifest.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`) have no published length constraint and can stay longer.
+Fleet-wide rules — the `server.json` 100-character description cap, which files carry the version and must be in `release-please-config.json` `extra-files`, never hand-bumping versions or creating tags, the release-please → publish flow and its recovery — live in `chrischall/workflows`' [`docs/fleet-conventions.md`](https://github.com/chrischall/workflows/blob/main/docs/fleet-conventions.md); `tests/packaging.test.ts` (`checkPackaging` / `checkReleaseFiles` / `versionSyncTest`) enforces them here. Repo-specific:
 
-Sanity-check before committing a description change:
+- `src/version.ts` holds the `VERSION` literal (marked `// x-release-please-version`, imported by `index.ts` and `auth.ts`); never import `package.json` from `src/`, which inlines the whole manifest into `dist/bundle.js`.
+- **Both skills publish, and the directory name is the slug.** This repo ships TWO skills (`skills/ofw` + `skills/ofw-fpx`) and no root `SKILL.md`, so `mcp-publish` packages both, as `ofw` and `ofw-fpx`. **Renaming a skill directory renames its published slug** and strands the old ClawHub listing; the `ofw-mcp` slug is already such an orphan (the old `skill-path: skills/ofw/SKILL.md` pin).
+- `skills/ofw-fpx/references/fpx-setup.md` is a verbatim copy of `@fetchproxy/cli/skill-reference/SETUP.md` (a devDependency); `tests/skill-reference.test.ts` fails when they differ — re-copy it, never edit it. `skills/ofw/SKILL.md`'s `<!-- fleet:… -->` sections are generated: `npx mcp-utils-skill-sections --write` after a build, `npm run skills:check` to verify.
+- The `.mcpb` is packed from the `mcp-publish` allowlist (no `.mcpbignore`): `manifest.json`, `package.json`, `dist/bundle.js`, `LICENSE`.
+- v2.6.0–2.6.2 were tagged while npm sat at 2.5.0 (failed publish jobs): after a release, confirm with `npm view ofw-mcp version`.
 
-```bash
-jq -r '.description | length' server.json
-```
-
-**Both skills publish, and the directory name is the slug.** This repo ships TWO skills (`skills/ofw` + `skills/ofw-fpx`) and no root `SKILL.md`, so `release-please.yml` passes no `skill-path` and `mcp-publish` packages both — each under its directory name, as `ofw` and `ofw-fpx`. The resolution rules are fleet-wide; `chrischall/workflows`' `docs/fleet-conventions.md` is their canonical statement and they are not restated here. What matters locally: **renaming a skill directory renames its published slug** and strands the old ClawHub listing. The `ofw-mcp` slug is already such an orphan — it is what the old `skill-path: skills/ofw/SKILL.md` pin published under, before the pin was dropped to let `ofw-fpx` ship.
-
-This bit once: v2.6.0/2.6.1/2.6.2 were all tagged and had GitHub Releases created, but their publish jobs failed, so **npm sat at 2.5.0 while three releases looked done**. The release-please job and the publish job are separate — a green tag does not mean a green publish. After any release, confirm with `npm view ofw-mcp version`.
-
-## Versioning
-
-Driven by **release-please** (`googleapis/release-please-action@v4`). Authoritative state lives in `.release-please-manifest.json`; release-please bumps every file registered in `release-please-config.json`'s `extra-files`:
-
-- `package.json` / `package-lock.json` — handled by `release-type: node`
-- `src/version.ts` — the `VERSION` literal on the line marked `// x-release-please-version` (imported by `index.ts` and `auth.ts`; never import `package.json` from `src/`, which inlines the whole manifest into `dist/bundle.js`)
-- `manifest.json` — `$.version`
-- `server.json` — `$.version` and `$.packages[*].version`
-- `.claude-plugin/plugin.json` — `$.version`
-- `.claude-plugin/marketplace.json` — `$.plugins[*].version` and `$.metadata.version`
-
-If you add a new file with a `version` field, register it in `release-please-config.json`. Otherwise it silently drifts — release-please trusts its own bump logic, and there's no in-workflow guard.
-
-### Important
-
-Do NOT manually bump versions or create tags. Conventional-commit PR titles tell release-please what to do: `fix:` → patch, `feat:` → minor, `feat!:` / `BREAKING CHANGE` → major. `chore:`, `docs:`, `ci:`, `test:`, `build:`, `refactor:` don't trigger a release on their own.
-
-### Release workflow
-
-Main is always at the latest released version (not "one ahead" — that was the old `tag-and-bump` model). The whole loop lives in `.github/workflows/release-please.yml`:
-
-1. **release-please-action runs** on every push to main. When it sees commits since the last release that warrant a bump, it opens (or updates) a release PR titled `chore: release v<NEXT>`, bumps every file in `extra-files`, and writes the new entry into `CHANGELOG.md`.
-2. **The release PR sits open as the owner's review gate** — the proposed CHANGELOG is reviewed there. Shipping it is the owner's call (fleet policy below); agents don't merge or label it. CI gates the merge either way.
-3. When the release PR merges, **release-please-action runs again** on the new push, creates the `v<NEXT>` tag, and creates a GitHub Release with the CHANGELOG section as the body. Its `release_created` output flips to `true`.
-4. **The `publish` job** in the same workflow runs (gated on `needs.release-please.outputs.release_created == 'true'`): checks out the tag, builds and packages the `.mcpb` bundle and `.skill` archive, publishes to npm (provenance, idempotent), the MCP Registry (OIDC), and ClawHub (gated on `secrets.CLAWHUB_TOKEN`), then attaches the `.mcpb` and `.skill` to the existing release via `gh release upload --clobber`.
-
-To skip a release temporarily, close release-please's PR — it'll re-open with more content the next time something warrants a bump. To force a release for content release-please thinks doesn't warrant one, see release-please's `release-as` / `--release-as` options.
-
-Recovery from a flaky publish step: re-run the failed `release-please.yml` workflow run from the GitHub Actions UI. The publish job's npm step is idempotent (skips if already published); MCP Registry publish is idempotent in practice; `gh release upload --clobber` overwrites any prior uploads.
-
-The branch-and-PR shape is still required because `main` is protected by **two** rulesets: *Block force-push and deletion on main* and *main protection (PR + ci)* — the latter requires every change to go through a PR and `ci` to pass (strict mode: the branch must be up to date with `main`). No bypass actors; admins are not exempt. Inspect with `gh api /repos/chrischall/ofw-mcp/rulesets`.
-
-<!-- pr-workflow:v3 -->
 ## Pull requests & release notes
 
 Fleet policy — Conventional-Commit PR titles, labels, the auto-review /
