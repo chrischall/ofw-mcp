@@ -49,7 +49,7 @@ NOT fatal — OFW tokens are re-mintable from the environment.
 `tests/_setup.ts` forces the cache off and pins its path into a temp dir (`isolateStateDir`), watches the real `~/.ofw-mcp` with `installHomeLeakGuard`, and points
 `HOME` at a per-process sandbox, so no test can reach the developer's real
 `~/.ofw-mcp`. Its leak tripwire deletes only inside that sandbox; the real
-`~/.ofw-mcp` is fingerprinted and compared, never removed — it may hold the
+`~/.ofw-mcp` is fingerprinted and compared by mcp-utils' `installHomeLeakGuard`, never removed — it may hold the
 developer's live session (#390).
 
 ## Architecture
@@ -355,6 +355,7 @@ Fleet-wide rules — the `server.json` 100-character description cap, which file
 - The `.mcpb` is packed from the `mcp-publish` allowlist (no `.mcpbignore`): `manifest.json`, `package.json`, `dist/bundle.js`, `LICENSE`.
 - v2.6.0–2.6.2 were tagged while npm sat at 2.5.0 (failed publish jobs): after a release, confirm with `npm view ofw-mcp version`.
 
+<!-- pr-workflow:v3 -->
 ## Pull requests & release notes
 
 Fleet policy — Conventional-Commit PR titles, labels, the auto-review /
