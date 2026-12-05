@@ -24,6 +24,8 @@
  *    to learn how many records came back.
  */
 
+import { asRecord } from '@chrischall/mcp-utils';
+
 /** Paging state for a `page`/`size` tool, derived from what the read returned. */
 export interface PageState {
   /** True when items remain beyond this payload. */
@@ -73,12 +75,6 @@ export interface UpstreamPaging {
   last: boolean | null;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 /** Read the paging facts out of an OFW `{data, metadata}` list envelope. */
 function recordArray(root: Record<string, unknown>): unknown[] | null {
   // `data` is the envelope both endpoints actually use, so it wins outright.
@@ -95,12 +91,12 @@ function recordArray(root: Record<string, unknown>): unknown[] | null {
 
 export function readUpstreamPaging(payload: unknown): UpstreamPaging {
   const root = asRecord(payload);
-  const rows = root === null ? null : recordArray(root);
-  const meta = root === null ? null : asRecord(root.metadata);
-  const total = meta !== null && typeof meta.totalElements === 'number' && Number.isFinite(meta.totalElements)
+  const rows = root === undefined ? null : recordArray(root);
+  const meta = root === undefined ? undefined : asRecord(root.metadata);
+  const total = meta !== undefined && typeof meta.totalElements === 'number' && Number.isFinite(meta.totalElements)
     ? meta.totalElements
     : null;
-  const last = meta !== null && typeof meta.last === 'boolean' ? meta.last : null;
+  const last = meta !== undefined && typeof meta.last === 'boolean' ? meta.last : null;
   return { returned: rows?.length ?? 0, total, last };
 }
 
@@ -165,7 +161,7 @@ export function withPaginationFirst(input: {
   payload: unknown;
 }): Record<string, unknown> | null {
   const body = asRecord(input.payload);
-  if (body === null) return null;
+  if (body === undefined) return null;
 
   const scope = input.total !== null ? ` of ${input.total}` : '';
   const head: Record<string, unknown> = {

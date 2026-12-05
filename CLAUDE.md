@@ -19,7 +19,8 @@ npm run dev          # node --env-file=.env dist/index.js (requires built dist)
 
 `src/session-cache.ts` caches the bearer token at
 `$MCP_DATA_DIR/.ofw-mcp/session.json` (0600, `OFW_SESSION_FILE` overrides) via
-`createFileStatePersistence` + `resolveStateFile` (`@chrischall/mcp-utils/session`).
+`createEnvSessionCache` (`@chrischall/mcp-utils/session`; `OFW_SESSION_CACHE` /
+`OFW_SESSION_FILE`), with the shared `reportCacheWriteFailure` as `onPersistError`.
 
 OFW has no refresh grant — renewing IS logging in — so `mint()` serves as both
 `initial` and `refresh` on the `TokenManager`, and `isRefreshRevoked: () => false`
@@ -41,11 +42,11 @@ an injected `resolveAuth` (the per-user hosted path — this registration declar
 would hand one user's session to the next); and no env credentials (the fetchproxy
 path authenticates from a browser tab, with nothing stable to bind a record to).
 
-The record is `boundTo` a salted digest of username+password, so rotating either
+The record is `boundTo` a salted digest of `credentialBinding('password', username, password)`, so rotating either
 discards it; neither value is written. A failed write is reported to stderr and is
 NOT fatal — OFW tokens are re-mintable from the environment.
 
-`tests/_setup.ts` forces the cache off, pins its path into a temp dir, and points
+`tests/_setup.ts` forces the cache off and pins its path into a temp dir (`isolateStateDir`), watches the real `~/.ofw-mcp` with `installHomeLeakGuard`, and points
 `HOME` at a per-process sandbox, so no test can reach the developer's real
 `~/.ofw-mcp`. Its leak tripwire deletes only inside that sandbox; the real
 `~/.ofw-mcp` is fingerprinted and compared, never removed — it may hold the

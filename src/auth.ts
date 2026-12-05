@@ -53,7 +53,7 @@
 //     specifically so it can be mocked here too. This keeps the
 //     selection logic independent of either implementation.
 
-import { parseBoolEnv, readEnvVar, resolveAuthPattern, type AuthPattern } from '@chrischall/mcp-utils';
+import { messageOf, parseBoolEnv, readEnvVar, resolveAuthPattern, type AuthPattern } from '@chrischall/mcp-utils';
 import { bootstrap } from '@fetchproxy/bootstrap';
 import { classifyBridgeError, FetchproxyBridgeDownError } from '@chrischall/mcp-utils/fetchproxy';
 import { loginWithPassword } from './auth-password.js';
@@ -183,9 +183,8 @@ export async function resolveAuth(): Promise<ResolvedAuth> {
             `${BRIDGE_DOWN_PREFIX} (extension service worker unreachable after retry). ${downErr.hint}`,
           );
         }
-        const msg = e instanceof Error ? e.message : String(e);
         throw new Error(
-          `OFW auth: no OFW_USERNAME/OFW_PASSWORD set, and fetchproxy fallback failed: ${msg}`,
+          `OFW auth: no OFW_USERNAME/OFW_PASSWORD set, and fetchproxy fallback failed: ${messageOf(e)}`,
         );
       }
     };

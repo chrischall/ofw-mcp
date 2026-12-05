@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { NodeAttachmentIO, resolveSaveDest, type AttachmentIO } from './attachments.js';
 import { buildCalendarIcs, CALENDAR_ITEM_TYPES, filterCalendarTypes } from './calendar-ics.js';
 import { formatInstant, resolveTimeZoneArg } from '../timestamps.js';
-import { briefLine, briefResult } from '@chrischall/mcp-utils';
+import { briefLine, briefResult, isRecord } from '@chrischall/mcp-utils';
 import { briefDate, familyMeta } from './hints.js';
 
 // OFW's real event-write API (reverse-engineered from the web app bundle):
@@ -229,10 +229,6 @@ export function calendarBriefLines(data: unknown, timeZone: string): string[] {
     }
     return briefLine({ title, date: briefDate(start, timeZone), status: item.type === 'CONNECTED_EVENT' ? 'outside calendar' : 'event' });
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function registerCalendarTools(

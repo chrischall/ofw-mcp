@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { projectOrRaw, pruneUndefined, type View } from '@chrischall/mcp-utils';
+import { asRecord, projectOrRaw, pruneUndefined, type View } from '@chrischall/mcp-utils';
 import type { DraftRow, MessageRow } from '../cache/store.js';
 
 /**
@@ -37,10 +37,6 @@ import type { DraftRow, MessageRow } from '../cache/store.js';
 export const MESSAGE_VIEWS = ['compact', 'full'] as const;
 
 const LABEL = 'ofw-mcp';
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
 
 /**
  * Who sent it.

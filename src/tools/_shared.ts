@@ -2,7 +2,7 @@ import { expandPath as expandPathUtil, minifiedResult, rawTextResult, type textR
 import { z } from 'zod';
 import type { MessageRow, Recipient } from '../cache/store.js';
 import type { OFWClient } from '../client.js';
-import { parseLenient } from '@chrischall/mcp-utils';
+import { messageOf, parseLenient } from '@chrischall/mcp-utils';
 import { normalizeTimestampsInValue } from '../timestamps.js';
 
 // JSON tool result, with NO formatting whitespace. Thin wrapper over
@@ -453,7 +453,7 @@ const PostMessagesResponseSchema = z.looseObject({
  */
 export class UnconfirmedWriteError extends Error {
   constructor(readonly postedId: number | null, cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(messageOf(cause), { cause });
     this.name = 'UnconfirmedWriteError';
   }
 }
