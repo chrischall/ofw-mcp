@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   checkManifestRoster, checkPackaging, checkReleaseFiles, listRegisteredTools,
@@ -36,5 +37,15 @@ describe('packaging and release files (the mcp-utils /test kit)', () => {
     const registered = await listRegisteredTools((server) => registerAllTools(server));
     expect(registered.length).toBeGreaterThan(25);
     expect(checkManifestRoster({ root, registered, readme: true })).toEqual([]);
+  });
+
+  it('manifest.json, plugin.json and marketplace.json name the same author', () => {
+    // #466 renamed the author in .claude-plugin/ but left manifest.json behind.
+    const read = (rel: string) => JSON.parse(readFileSync(join(root, rel), 'utf8'));
+    const plugin = read('.claude-plugin/plugin.json').author.name;
+    const marketplace = read('.claude-plugin/marketplace.json');
+    expect(read('manifest.json').author.name).toBe(plugin);
+    expect(marketplace.owner.name).toBe(plugin);
+    for (const entry of marketplace.plugins) expect(entry.author.name).toBe(plugin);
   });
 });
