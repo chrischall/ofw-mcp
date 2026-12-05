@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.30.1](https://github.com/chrischall/ofw-mcp/compare/v2.30.0...v2.30.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#466](https://github.com/chrischall/ofw-mcp/issues/466)) ([5ec4744](https://github.com/chrischall/ofw-mcp/commit/5ec47449bfd87aed0c3451a37584ddafdc81b126))
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in the security group across 1 directory ([#464](https://github.com/chrischall/ofw-mcp/issues/464)) ([dd0cd53](https://github.com/chrischall/ofw-mcp/commit/dd0cd536a215c1be3a2ee5722c0b993298d4add0))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#468](https://github.com/chrischall/ofw-mcp/issues/468)) ([d75c5ab](https://github.com/chrischall/ofw-mcp/commit/d75c5abc2ca6175442447fcd546d9114fc684fc9))
+
 ## [2.30.0](https://github.com/chrischall/ofw-mcp/compare/v2.29.1...v2.30.0) (2026-11-20)
 
 
