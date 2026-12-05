@@ -3,7 +3,8 @@ import { parseLenient, pruneUndefined } from '@chrischall/mcp-utils';
 import type { OFWClient } from '../client.js';
 import type { CacheStore, MessageRow, Recipient } from '../cache/store.js';
 import { ApiRecipientSchema, mapRecipients } from './_shared.js';
-import { briefDate, briefLine } from './hints.js';
+import { briefLine } from '@chrischall/mcp-utils';
+import { briefDate } from './hints.js';
 import { offsetState, readUpstreamPaging } from './pagination.js';
 
 /**
@@ -207,7 +208,7 @@ export async function fetchFolderPage(
 /** One folder message as a brief line: `<sender>: <subject> — <sent> — read|unread`. */
 export function folderMessageBrief(m: FolderMessage, tz: string): string {
   const status = m.read === null ? 'read state unknown' : m.read ? 'read' : 'unread';
-  return briefLine(m.from ? `${m.from}: ${m.subject}` : m.subject, briefDate(m.sentAt, tz), status);
+  return briefLine({ title: m.from ? `${m.from}: ${m.subject}` : m.subject, date: briefDate(m.sentAt, tz), status });
 }
 
 /**
