@@ -28,8 +28,10 @@ export function getCacheDbPath(): string {
 }
 
 export function getAttachmentsDir(): string {
-  const override = process.env.OFW_ATTACHMENTS_DIR;
-  if (override && override.trim().length > 0) return override.trim();
+  // readEnvVar trims, drops blanks, and treats an unexpanded mcpb
+  // `${user_config.*}` placeholder as unset.
+  const override = readEnvVar('OFW_ATTACHMENTS_DIR');
+  if (override !== undefined) return override;
   // Default to ~/Downloads/ofw-mcp/ — the cache dir (~/.cache/...) is hidden and
   // typically outside the filesystem allowlist of sandboxed MCP hosts like
   // Claude Desktop, so files written there are unreadable to the model that
@@ -64,9 +66,7 @@ export function hasBlobStoreEnv(env: EnvSource = process.env): boolean {
  * put files in: OFW_UPLOAD_DIR, else the attachments directory.
  */
 export function getUploadDir(): string {
-  const override = process.env.OFW_UPLOAD_DIR;
-  if (override && override.trim().length > 0) return override.trim();
-  return getAttachmentsDir();
+  return readEnvVar('OFW_UPLOAD_DIR') ?? getAttachmentsDir();
 }
 
 /**
