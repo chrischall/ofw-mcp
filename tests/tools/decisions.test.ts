@@ -21,7 +21,7 @@ function decision(over: Record<string, unknown> = {}) {
   };
 }
 
-const ENV = ['OFW_WRITE_MODE', 'OFW_ALLOW_MARK_READ', 'OFW_CONFIRM_MARK_READ'] as const;
+const ENV = ['OFW_WRITE_MODE', 'OFW_ALLOW_MARK_READ', 'OFW_CONFIRM_MARK_READ', 'OFW_NO_READ_DAYS'] as const;
 let saved: Record<string, string | undefined>;
 let handlers: Map<string, GatedHandler>;
 let configs: Map<string, { description: string; annotations: Record<string, unknown> }>;
@@ -172,6 +172,17 @@ describe('ofw_get_decision', () => {
     expect(r.isError).toBe(true);
     expect(body(r)).toMatchObject({ error: 'MARK_VIEWED_BLOCKED', decision: { title: 'Bedtime 8pm' } });
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('is refused on a no-read day when it would mark it viewed, but reads a decision everyone has viewed', async () => {
+    process.env.OFW_NO_READ_DAYS = 'mon,tue,wed,thu,fri,sat,sun';
+    const unseen = decision({ states: [{ user: parentA, state: 'NOT_VIEWED' }] });
+    setup(list(unseen), list(), decision());
+    const r = await call('ofw_get_decision', { decisionId: 7 });
+    expect(r.isError).toBe(true);
+    expect(body(r)).toMatchObject({ error: 'READING_BLOCKED', decisionId: 7, decision: { title: 'Bedtime 8pm' } });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(body(await call('ofw_get_decision', { decisionId: 7 })).decision).toMatchObject({ id: 7 });
   });
 
   it('confirms first under OFW_CONFIRM_MARK_READ=true, then opens it', async () => {

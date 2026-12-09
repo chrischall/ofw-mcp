@@ -145,7 +145,7 @@ Read-only tools run automatically. Writes that reach your co-parent or the court
 | `ofw_save_draft` | Create or update a draft | Confirm | `drafts` |
 | `ofw_delete_draft` | Delete a draft | Confirm | `drafts` |
 | `ofw_upload_attachment` | Upload files to My Files — from a hosted session via signed upload slots (`uploadSlots` → PUT → `blobKeys`) or base64 `inline`; locally from the upload directory (`path`). Returns fileIds to attach via `ofw_send_message`/`ofw_save_draft` (which can also take `inlineAttachments`/`blobKeys` directly). Sharing (`shareClass: SHARED`) needs mode `all` | Auto (PRIVATE) / Confirm (server) (SHARED) | `drafts` |
-| `ofw_list_events` | Calendar events and custody handoffs in a date range; filter with `types`, read in a per-call `timeZone`, or get iCalendar text with `format: "ics"`. `visibility: "show" | "private" | "shared"` adds each event's private/shared setting (one read per event, at most 100), or lists only private or only shared events | Auto | any |
+| `ofw_list_events` | Calendar events and custody handoffs in a date range; filter with `types`, read in a per-call `timeZone`, or get iCalendar text with `format: "ics"`. `visibility` (`"show"`, `"private"` or `"shared"`) adds each event's private/shared setting (one read per event, at most 100), or lists only private or only shared events | Auto | any |
 | `ofw_save_calendar_ics` | Save a date range as an `.ics` file — custody schedule included, which OFW's own export leaves out. A private, expiring download link on a hosted connector; a file in the attachments directory locally | Auto | any |
 | `ofw_create_event` | Create a calendar event | Confirm (server) unless private | `all` (or `drafts` + `OFW_CALENDAR_WRITES`) |
 | `ofw_update_event` | Update a calendar event | Confirm (server) if shared | `all` (or `drafts` + `OFW_CALENDAR_WRITES`) |
@@ -160,7 +160,7 @@ Read-only tools run automatically. Writes that reach your co-parent or the court
 | `ofw_list_journal_entries` | Journal entries | Auto | any |
 | `ofw_create_journal_entry` | Create a journal entry | Confirm | `all` |
 | `ofw_list_decisions` | The Decision Log: each decision's title, archived flag and each parent's state (NOT_VIEWED / VIEWED / AGREED). Marks nothing viewed | Auto | any |
-| `ofw_get_decision` | One decision with its history. Opening one a parent has not viewed marks it VIEWED (co-parent-visible), so it follows `OFW_ALLOW_MARK_READ` / `OFW_CONFIRM_MARK_READ` | Auto (Confirm under `OFW_CONFIRM_MARK_READ`) | any |
+| `ofw_get_decision` | One decision with its history. Opening one a parent has not viewed marks it VIEWED (co-parent-visible), so it follows `OFW_ALLOW_MARK_READ`, no-read days (`OFW_READ_DAYS` / `OFW_NO_READ_DAYS`) and `OFW_CONFIRM_MARK_READ` | Auto (Confirm under `OFW_CONFIRM_MARK_READ`) | any |
 | `ofw_create_decision` | Add a decision to the Decision Log (co-parent sees it at once; cannot be deleted, only archived) | Confirm (server) | `all` |
 | `ofw_set_decision_agreement` | Agree to a decision, or withdraw your agreement with an optional reason | Confirm (server) | `all` |
 | `ofw_set_decision_archived` | Archive or restore a decision (applies for both parents) | Confirm (server) | `all` |
