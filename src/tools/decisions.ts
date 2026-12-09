@@ -6,6 +6,7 @@ import { getAllowMarkRead, getConfirmMarkRead, getWriteMode } from '../config.js
 import { jsonErrorResponse, jsonResponse, requestWrite, UnconfirmedWriteError, unconfirmedWriteResponse } from './_shared.js';
 import { CONFIRM_NOTE, confirmTokenParam, confirmWrite, stateRevision } from './_confirm.js';
 import { familyMeta } from './hints.js';
+import { readingBlockedToday } from '../read-days.js';
 
 // OurFamilyWizard's Decision Log (reverse-engineered from the web app bundle,
 // 2026-12-09; the endpoints answer live, but no account available had a
@@ -150,7 +151,7 @@ export function registerDecisionTools(server: McpServer, client: OFWClient): voi
 
   server.registerTool('ofw_get_decision', {
     _meta: familyMeta('lookup'),
-    description: 'Read one OurFamilyWizard Decision Log entry with its full history (who created, viewed, agreed, withdrew or archived it, when, and any reason given). Opening a decision you have not viewed marks it VIEWED on OurFamilyWizard, which the co-parent can see — the same as opening an unread message — so this follows the server\'s mark-read settings: refused under OFW_ALLOW_MARK_READ=false, and confirmed first under OFW_CONFIRM_MARK_READ=true, whenever any parent is still NOT_VIEWED (OurFamilyWizard does not say which parent is you). ofw_list_decisions reads without marking anything.',
+    description: 'Read one OurFamilyWizard Decision Log entry with its full history (who created, viewed, agreed, withdrew or archived it, when, and any reason given). Opening a decision you have not viewed marks it VIEWED on OurFamilyWizard, which the co-parent can see — the same as opening an unread message — so this follows the server\'s mark-read settings: refused under OFW_ALLOW_MARK_READ=false or on a no-read day (OFW_READ_DAYS / OFW_NO_READ_DAYS), and confirmed first under OFW_CONFIRM_MARK_READ=true, whenever any parent is still NOT_VIEWED (OurFamilyWizard does not say which parent is you). ofw_list_decisions reads without marking anything.',
     // Destructive like ofw_get_message: marking a decision VIEWED cannot be undone.
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: z.object({
@@ -171,6 +172,17 @@ export function registerDecisionTools(server: McpServer, client: OFWClient): voi
           decisionId: args.decisionId,
           decision: compactDecision(listed),
           message: 'Opening this decision would mark it VIEWED on OurFamilyWizard (a parent is still NOT_VIEWED), and this server is configured with OFW_ALLOW_MARK_READ=false. The listing above is everything readable without marking it; open it in OurFamilyWizard to read the rest.',
+        });
+      }
+      // A no-read day is a ceiling too: it exists to keep the account holder
+      // from leaving a co-parent-visible "seen" mark, which this would be.
+      const blocked = readingBlockedToday();
+      if (blocked) {
+        return jsonErrorResponse({
+          ...blocked,
+          decisionId: args.decisionId,
+          decision: compactDecision(listed),
+          message: 'Opening this decision would mark it VIEWED on OurFamilyWizard (a parent is still NOT_VIEWED), and today is a no-read day (OFW_READ_DAYS / OFW_NO_READ_DAYS). The listing above is everything readable without marking it; nextReadableDay says when it can be opened.',
         });
       }
       if (getConfirmMarkRead()) {

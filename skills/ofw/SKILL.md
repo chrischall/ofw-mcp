@@ -198,7 +198,7 @@ reimbursement section for the exact endpoint and verification contract.
 | Tool | Notes |
 |------|-------|
 | `ofw_list_decisions(include?, view?)` | Active + archived decisions, each parent's state `NOT_VIEWED` / `VIEWED` / `AGREED`, `agreedByAll`. Free: marks nothing viewed |
-| `ofw_get_decision(decisionId)` | Full history (who agreed, withdrew, archived, when, why). Opening one a parent has not viewed marks it VIEWED — co-parent-visible, like opening a message — so prefer the list unless the history is needed |
+| `ofw_get_decision(decisionId)` | Full history (who agreed, withdrew, archived, when, why). Opening one a parent has not viewed marks it VIEWED — co-parent-visible, like opening a message — so prefer the list unless the history is needed. Refused under `OFW_ALLOW_MARK_READ=false` or on a no-read day (`READING_BLOCKED`) when a parent is still NOT_VIEWED |
 | `ofw_create_decision(title, description, childrenIds?)` | Confirm-gated. Visible at once; cannot be deleted, only archived |
 | `ofw_set_decision_agreement(decisionId, action, reason?)` | `AGREE`, or `WITHDRAW` with an optional reason. Confirm-gated; refused on an archived decision |
 | `ofw_set_decision_archived(decisionId, archived, reason?)` | Archive / restore for both parents. Confirm-gated |
