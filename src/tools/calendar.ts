@@ -189,6 +189,59 @@ async function readDetailedCalendar(client: OFWClient, startDate: string, endDat
   return parseLenient(detailedCalendarSchema, await client.request('GET', path), { label: 'ofw-mcp', context: 'GET /pub/v1/calendar/detailed' });
 }
 
+/** Detail reads one ofw_list_events call may spend to answer `visibility`. */
+export const MAX_VISIBILITY_LOOKUPS = 100;
+const VISIBILITY_CONCURRENCY = 5;
+
+/**
+ * Who can see each EVENT in a detailed calendar read. Neither calendar list
+ * endpoint carries privacy (verified live 2026-12-09: the detailed EVENT item
+ * has id/title/dates/parent/children/conflict/repeating/emailImport and no
+ * flag), so it costs one GET /pub/v3/events/{id} per event — a plain read that
+ * marks nothing. An event whose detail could not be read, or past the lookup
+ * cap, is reported `visibility: null` and is NEVER dropped by a filter: a
+ * filtered list that silently lost the events it could not check would read
+ * as "these are all of them".
+ */
+async function withVisibility(client: OFWClient, data: unknown, want: 'show' | 'private' | 'shared'): Promise<unknown> {
+  if (!isRecord(data) || !Array.isArray(data.calendarItems)) return data;
+  const events = data.calendarItems.filter((i): i is Record<string, unknown> => isRecord(i) && i.type === 'EVENT' && typeof i.id === 'number');
+  const toCheck = events.slice(0, MAX_VISIBILITY_LOOKUPS);
+  const found = new Map<unknown, 'private' | 'shared' | null>();
+  for (let i = 0; i < toCheck.length; i += VISIBILITY_CONCURRENCY) {
+    await Promise.all(toCheck.slice(i, i + VISIBILITY_CONCURRENCY).map(async (ev) => {
+      let v: 'private' | 'shared' | null = null;
+      try {
+        const d = await client.request('GET', `/pub/v3/events/${encodeURIComponent(String(ev.id))}`);
+        if (isRecord(d) && typeof d.publicFlag === 'boolean') v = d.publicFlag ? 'shared' : 'private';
+      } catch { /* reported as unknown below */ }
+      found.set(ev, v);
+    }));
+  }
+  const items: unknown[] = [];
+  for (const item of data.calendarItems) {
+    if (!events.includes(item as Record<string, unknown>)) {
+      if (want === 'show') items.push(item);
+      continue;
+    }
+    const visibility = found.get(item) ?? null;
+    if (want === 'show' || visibility === null || visibility === want) items.push({ ...(item as Record<string, unknown>), visibility });
+  }
+  const unknown = events.filter((e) => (found.get(e) ?? null) === null).length;
+  const counts = { private: 0, shared: 0 };
+  for (const v of found.values()) if (v) counts[v]++;
+  const notes: string[] = [];
+  if (events.length > MAX_VISIBILITY_LOOKUPS) notes.push(`Only the first ${MAX_VISIBILITY_LOOKUPS} of ${events.length} events were checked; narrow the date range for the rest.`);
+  if (unknown) notes.push(`${unknown} event(s) have visibility null (not checked or unreadable)${want === 'show' ? '' : ' and are kept in the list, not filtered out'}.`);
+  if (want !== 'show') notes.push(`Only ${want} events are listed; custody handoffs, outside-calendar events and the custody grid are left out.`);
+  return {
+    visibility: { privateEvents: counts.private, sharedEvents: counts.shared, unknown, ...(notes.length ? { note: notes.join(' ') } : {}) },
+    ...data,
+    calendarItems: items,
+    ...(want === 'show' ? {} : { guardianData: undefined }),
+  };
+}
+
 // The JSON block every .ics delivery leads with. Counts come first, so a reader
 // that stops early still learns what the calendar holds and what it dropped.
 function icsSummary(
@@ -246,16 +299,24 @@ export function registerCalendarTools(
       when: { start: 'startDate', end: 'endDate' },
       aliases: ['custody', 'parenting time', 'calendar', 'schedule', 'pickup', 'drop off', 'handoff', 'kids'],
     }),
-    description: "List OurFamilyWizard calendar items in a date range: events, connected (subscribed outside-calendar) events, custody handoffs (TRANSITION) and the per-day custody grid (guardianData, type SCHEDULE). Pass `types` to keep only some of them — the custody grid is most of a response's weight, so leave SCHEDULE out unless you need who-has-the-children per day. Times are OFW wall clock in the account's zone, rendered with an offset in `timeZone` (default: the server's DISPLAY_TZ). format:\"ics\" returns an iCalendar (.ics) text you can show or save — events, all-day events, and each custody period as a \"Parenting time\" event — after a short JSON summary of what was included and what was left out. To get a file or download link instead, use ofw_save_calendar_ics.",
+    description: "List OurFamilyWizard calendar items in a date range: events, connected (subscribed outside-calendar) events, custody handoffs (TRANSITION) and the per-day custody grid (guardianData, type SCHEDULE). Pass `types` to keep only some of them — the custody grid is most of a response's weight, so leave SCHEDULE out unless you need who-has-the-children per day. Times are OFW wall clock in the account's zone, rendered with an offset in `timeZone` (default: the server's DISPLAY_TZ). format:\"ics\" returns an iCalendar (.ics) text you can show or save — events, all-day events, and each custody period as a \"Parenting time\" event — after a short JSON summary of what was included and what was left out. To get a file or download link instead, use ofw_save_calendar_ics. The listing does not say whether an event is private or shared with the co-parent: pass `visibility` for that.",
     annotations: { readOnlyHint: true, openWorldHint: true },
     inputSchema: z.object({
       ...calendarRangeFields,
       detailed: z.boolean().describe('Return full event details (default false). Ignored for format:"ics", which always reads the detailed calendar').optional(),
       format: z.enum(['json', 'ics']).describe('json (default): the OFW payload. ics: a summary block, then the iCalendar text').optional(),
+      visibility: z.enum(['show', 'private', 'shared']).describe(`Who can see each event (OurFamilyWizard's private/shared setting), which the calendar listing itself does not carry: show = add visibility ("private" | "shared" | null) to every event; private / shared = list only those events. Costs one read per event (at most ${MAX_VISIBILITY_LOOKUPS}); marks nothing. JSON only — not with format:"ics" or view:"brief". To share a private event use ofw_update_event with privateEvent:false`).optional(),
       view: z.enum(['full', 'brief']).describe('full (default): the response `format` asks for. brief: one line per calendar item (the custody grid is never included), inside an untrusted-data envelope ({untrusted_content, note, data: string[]}) — title — start (ISO-8601, a bare date for all-day items) — event|all day|outside calendar|handoff; a title starting with "-- " or "\\" gains one leading "\\"; an empty range answers "-- none". Overrides format and detailed').optional(),
     }),
   }, async (args) => {
     const timeZone = resolveTimeZoneArg(args.timeZone);
+    if (args.visibility) {
+      if (args.view === 'brief' || args.format === 'ics') {
+        throw new Error('visibility works with the JSON listing only; leave out view:"brief" and format:"ics".');
+      }
+      const data = filterCalendarTypes(await readDetailedCalendar(client, args.startDate, args.endDate), args.types);
+      return jsonResponse(await withVisibility(client, data, args.visibility), timeZone);
+    }
     if (args.view === 'brief') {
       const data = filterCalendarTypes(await readDetailedCalendar(client, args.startDate, args.endDate), args.types);
       return briefResult(calendarBriefLines(data, timeZone), {

@@ -766,3 +766,78 @@ describe('OFW_WRITE_MODE gating', () => {
     expect(handlers.has('ofw_delete_event')).toBe(false);
   });
 });
+
+describe('ofw_list_events — visibility (issue #469)', () => {
+  const ev = (id: number, title: string) => ({ id, type: 'EVENT', title, allDay: false, startDate: { dateTime: '2026-12-10T09:00:00' }, endDate: { dateTime: '2026-12-10T10:00:00' } });
+  const handoff = { id: 1, type: 'TRANSITION', startDate: { dateTime: '2026-12-11T18:00:00' } };
+  const calendar = (...items: unknown[]) => ({ calendarItems: items, guardianData: [{ date: '2026-12-10' }] });
+  const RANGE = { startDate: '2026-12-01', endDate: '2026-12-31' };
+
+  function visClient(cal: unknown, details: Record<number, unknown>) {
+    const c = new OFWClient();
+    vi.spyOn(c, 'request').mockImplementation((async (_m: string, path: string) => {
+      if (path.startsWith('/pub/v1/calendar/detailed')) return cal;
+      const id = Number(path.split('/').pop());
+      const d = details[id];
+      if (d instanceof Error) throw d;
+      return d;
+    }) as never);
+    return c;
+  }
+  const parse = (r: { content: Array<{ text: string }> }) => JSON.parse(r.content[0].text);
+
+  it('show: adds private/shared to every event from its detail, keeps everything else, and leads with counts', async () => {
+    const c = visClient(calendar(ev(5, 'Dentist'), handoff, ev(6, 'Recital')), { 5: { publicFlag: false }, 6: { publicFlag: true } });
+    setup(c);
+    const r = await handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'show' });
+    const out = parse(r);
+    expect(Object.keys(out)[0]).toBe('visibility');
+    expect(out.visibility).toEqual({ privateEvents: 1, sharedEvents: 1, unknown: 0 });
+    expect(out.calendarItems.map((i: { id: number; visibility?: string }) => [i.id, i.visibility])).toEqual([[5, 'private'], [1, undefined], [6, 'shared']]);
+    expect(out.guardianData).toHaveLength(1);
+    expect(c.request).toHaveBeenCalledWith('GET', '/pub/v3/events/5');
+  });
+
+  it('private: lists only private events, never drops one it could not check, and says so', async () => {
+    const c = visClient(calendar(ev(5, 'Dentist'), handoff, ev(6, 'Recital'), ev(7, 'Gone'), ev(8, 'Odd'), 'junk'), {
+      5: { publicFlag: false }, 6: { publicFlag: true }, 7: new Error('OFW API error: 404'), 8: { publicFlag: 'yes' },
+    });
+    setup(c);
+    const out = parse(await handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'private' }));
+    expect(out.calendarItems.map((i: { id: number; visibility: unknown }) => [i.id, i.visibility])).toEqual([[5, 'private'], [7, null], [8, null]]);
+    expect(out).not.toHaveProperty('guardianData');
+    expect(out.visibility).toMatchObject({ privateEvents: 1, sharedEvents: 1, unknown: 2 });
+    expect(out.visibility.note).toMatch(/kept in the list/);
+    expect(out.visibility.note).toMatch(/Only private events/);
+  });
+
+  it('shared: lists only shared events', async () => {
+    setup(visClient(calendar(ev(5, 'A'), ev(6, 'B')), { 5: { publicFlag: false }, 6: { publicFlag: true } }));
+    const out = parse(await handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'shared' }));
+    expect(out.calendarItems.map((i: { id: number }) => i.id)).toEqual([6]);
+  });
+
+  it('checks at most MAX_VISIBILITY_LOOKUPS events and reports the rest as unknown', async () => {
+    const { MAX_VISIBILITY_LOOKUPS } = await import('../../src/tools/calendar.js');
+    const many = Array.from({ length: MAX_VISIBILITY_LOOKUPS + 2 }, (_, i) => ev(1000 + i, `E${i}`));
+    const c = visClient(calendar(...many), new Proxy({}, { get: () => ({ publicFlag: true }) }));
+    setup(c);
+    const out = parse(await handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'show' }));
+    expect(c.request).toHaveBeenCalledTimes(MAX_VISIBILITY_LOOKUPS + 1);
+    expect(out.visibility).toMatchObject({ sharedEvents: MAX_VISIBILITY_LOOKUPS, unknown: 2 });
+    expect(out.visibility.note).toMatch(new RegExp(`first ${MAX_VISIBILITY_LOOKUPS} of ${MAX_VISIBILITY_LOOKUPS + 2}`));
+    expect(out.visibility.note).not.toMatch(/kept in the list/);
+  });
+
+  it('passes a calendar with no item list through untouched', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    setup(makeClient({ unexpected: true }));
+    expect(parse(await handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'show' }))).toEqual({ unexpected: true });
+  });
+
+  it('refuses visibility with view brief or format ics', async () => {
+    setup(makeClient(calendar()));
+    await expect(handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'show', view: 'brief' })).rejects.toThrow(/JSON listing only/);
+    await expect(handlers.get('ofw_list_events')!({ ...RANGE, visibility: 'private', format: 'ics' })).rejects.toThrow(/JSON listing only/);
+  });
+});
