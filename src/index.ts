@@ -18,6 +18,7 @@ import { registerMessageTools } from './tools/messages.js';
 import { registerCalendarTools } from './tools/calendar.js';
 import { registerExpenseTools } from './tools/expenses.js';
 import { registerJournalTools } from './tools/journal.js';
+import { registerDecisionTools } from './tools/decisions.js';
 import { OFWCache } from './cache/node.js';
 import { getCacheDbPath } from './config.js';
 import { selectToolRegistrars } from './tool-surface.js';
@@ -58,6 +59,7 @@ const tools = selectToolRegistrars({
   calendar: calendarRegistrar,
   expenses: expenseRegistrar,
   journal: registerJournalTools,
+  decisions: registerDecisionTools,
 });
 
 await runMcp({

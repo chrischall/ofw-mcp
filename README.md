@@ -159,6 +159,11 @@ Read-only tools run automatically. Writes that reach your co-parent or the court
 | `ofw_update_expense` | Change an expense, e.g. publish a private one. Pass only the fields to change; it reads the expense first so the rest are kept | Confirm (server) | `all` |
 | `ofw_list_journal_entries` | Journal entries | Auto | any |
 | `ofw_create_journal_entry` | Create a journal entry | Confirm | `all` |
+| `ofw_list_decisions` | The Decision Log: each decision's title, archived flag and each parent's state (NOT_VIEWED / VIEWED / AGREED). Marks nothing viewed | Auto | any |
+| `ofw_get_decision` | One decision with its history. Opening one a parent has not viewed marks it VIEWED (co-parent-visible), so it follows `OFW_ALLOW_MARK_READ` / `OFW_CONFIRM_MARK_READ` | Auto (Confirm under `OFW_CONFIRM_MARK_READ`) | any |
+| `ofw_create_decision` | Add a decision to the Decision Log (co-parent sees it at once; cannot be deleted, only archived) | Confirm (server) | `all` |
+| `ofw_set_decision_agreement` | Agree to a decision, or withdraw your agreement with an optional reason | Confirm (server) | `all` |
+| `ofw_set_decision_archived` | Archive or restore a decision (applies for both parents) | Confirm (server) | `all` |
 
 ### Uploading attachments
 

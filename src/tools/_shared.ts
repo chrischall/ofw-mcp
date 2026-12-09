@@ -482,7 +482,7 @@ function isDefinitiveRejection(e: unknown): boolean {
  */
 export async function requestWrite<T = unknown>(
   client: OFWClient,
-  method: 'POST' | 'PUT' | 'DELETE',
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {

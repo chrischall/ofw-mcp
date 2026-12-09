@@ -7,6 +7,7 @@ export interface ToolSurfaceRegistrars<T> {
   calendar: T;
   expenses: T;
   journal: T;
+  decisions: T;
 }
 
 /**
@@ -19,5 +20,5 @@ export interface ToolSurfaceRegistrars<T> {
  */
 export function selectToolRegistrars<T>(r: ToolSurfaceRegistrars<T>): T[] {
   if (getExpenseOnly()) return [r.healthcheck, r.expenses];
-  return [r.healthcheck, r.user, r.messages, r.calendar, r.expenses, r.journal];
+  return [r.healthcheck, r.user, r.messages, r.calendar, r.expenses, r.journal, r.decisions];
 }
