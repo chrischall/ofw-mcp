@@ -14,6 +14,7 @@ describe('selectToolRegistrars', () => {
     calendar: 'calendar',
     expenses: 'expenses',
     journal: 'journal',
+    decisions: 'decisions',
   } as const;
 
   beforeEach(() => {
@@ -39,6 +40,7 @@ describe('selectToolRegistrars', () => {
       'calendar',
       'expenses',
       'journal',
+      'decisions',
     ]);
   });
 

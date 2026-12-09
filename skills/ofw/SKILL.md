@@ -194,6 +194,15 @@ reimbursement section for the exact endpoint and verification contract.
 | `ofw_list_journal_entries(start?, max?)` | 1-based offset; default max 10 |
 | `ofw_create_journal_entry(title, body)` | Create a new entry |
 
+### Decision Log
+| Tool | Notes |
+|------|-------|
+| `ofw_list_decisions(include?, view?)` | Active + archived decisions, each parent's state `NOT_VIEWED` / `VIEWED` / `AGREED`, `agreedByAll`. Free: marks nothing viewed |
+| `ofw_get_decision(decisionId)` | Full history (who agreed, withdrew, archived, when, why). Opening one a parent has not viewed marks it VIEWED — co-parent-visible, like opening a message — so prefer the list unless the history is needed |
+| `ofw_create_decision(title, description, childrenIds?)` | Confirm-gated. Visible at once; cannot be deleted, only archived |
+| `ofw_set_decision_agreement(decisionId, action, reason?)` | `AGREE`, or `WITHDRAW` with an optional reason. Confirm-gated; refused on an archived decision |
+| `ofw_set_decision_archived(decisionId, archived, reason?)` | Archive / restore for both parents. Confirm-gated |
+
 ## Response shape (`view`)
 
 `ofw_list_messages`, `ofw_get_message` and `ofw_list_drafts` take
@@ -245,16 +254,16 @@ projection.
 <!-- fleet:context-groups -->
 ## In context groups
 
-OurFamilyWizard is a member of the **family** group (mcp-host context groups): 29 of 30 tools carry `_meta.mint`; `ofw_healthcheck` carries none.
+OurFamilyWizard is a member of the **family** group (mcp-host context groups): 34 of 35 tools carry `_meta.mint`; `ofw_healthcheck` carries none.
 
 - **Canonical read:** `ofw_list_messages` answers **what's new**.
 - **Canonical read:** `ofw_list_events` answers **what's on**.
 - Nothing here answers **what's due**.
 - Every other hinted tool, by intent:
-  - **lookup:** `ofw_get_profile`, `ofw_list_message_folders`, `ofw_get_message`, `ofw_list_drafts`, `ofw_get_unread_sent`, `ofw_get_expense_totals`, `ofw_list_expense_categories`, `ofw_list_expenses`, `ofw_list_journal_entries`
+  - **lookup:** `ofw_get_profile`, `ofw_list_message_folders`, `ofw_get_message`, `ofw_list_drafts`, `ofw_get_unread_sent`, `ofw_get_expense_totals`, `ofw_list_expense_categories`, `ofw_list_expenses`, `ofw_list_journal_entries`, `ofw_list_decisions`, `ofw_get_decision`
   - **what's new:** `ofw_get_notifications`
   - **send:** `ofw_send_message`
-  - **change:** `ofw_save_draft`, `ofw_delete_draft`, `ofw_create_event`, `ofw_update_event`, `ofw_delete_event`, `ofw_mark_expense_reimbursed`, `ofw_update_expense`, `ofw_create_expense`, `ofw_create_journal_entry`
+  - **change:** `ofw_save_draft`, `ofw_delete_draft`, `ofw_create_event`, `ofw_update_event`, `ofw_delete_event`, `ofw_mark_expense_reimbursed`, `ofw_update_expense`, `ofw_create_expense`, `ofw_create_journal_entry`, `ofw_create_decision`, `ofw_set_decision_agreement`, `ofw_set_decision_archived`
   - **other:** `ofw_upload_attachment`, `ofw_download_attachment`, `ofw_sync_messages`, `ofw_check_freshness`, `ofw_status`, `ofw_save_calendar_ics`, `ofw_upload_expense_pdf`
 <!-- /fleet:context-groups -->
 

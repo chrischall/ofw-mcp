@@ -5,6 +5,7 @@ import { registerMessageTools } from '../src/tools/messages.js';
 import { registerCalendarTools } from '../src/tools/calendar.js';
 import { registerExpenseTools } from '../src/tools/expenses.js';
 import { registerJournalTools } from '../src/tools/journal.js';
+import { registerDecisionTools } from '../src/tools/decisions.js';
 import { NodeAttachmentIO } from '../src/tools/attachments.js';
 import type { CacheStore } from '../src/cache/store.js';
 import type { OFWClient } from '../src/client.js';
@@ -29,4 +30,5 @@ export function registerAllTools(
   registerCalendarTools(server, client, new NodeAttachmentIO());
   registerExpenseTools(server, client, new NodeAttachmentIO());
   registerJournalTools(server, client);
+  registerDecisionTools(server, client);
 }

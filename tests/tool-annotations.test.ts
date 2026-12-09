@@ -73,6 +73,11 @@ const EXPECTED: Record<string, Kind> = {
   ofw_list_journal_entries: 'read',
   // Lands on the court-visible record; no tool edits or deletes a journal entry.
   ofw_create_journal_entry: 'destructive',
+  ofw_list_decisions: 'read',
+  ofw_get_decision: 'destructive',
+  ofw_create_decision: 'destructive',
+  ofw_set_decision_agreement: 'destructive',
+  ofw_set_decision_archived: 'destructive',
 };
 
 describe('tool annotations', () => {

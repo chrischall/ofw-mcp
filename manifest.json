@@ -359,6 +359,26 @@
       "description": "Create a journal entry"
     },
     {
+      "name": "ofw_list_decisions",
+      "description": "List the Decision Log with each parent's state (not viewed, viewed, agreed); marks nothing viewed"
+    },
+    {
+      "name": "ofw_get_decision",
+      "description": "Read one decision and its history (opening an unviewed decision marks it viewed; follows the mark-read settings)"
+    },
+    {
+      "name": "ofw_create_decision",
+      "description": "Add a decision to the Decision Log (confirmed first; the co-parent sees it at once)"
+    },
+    {
+      "name": "ofw_set_decision_agreement",
+      "description": "Agree to a decision or withdraw agreement, with an optional reason (confirmed first)"
+    },
+    {
+      "name": "ofw_set_decision_archived",
+      "description": "Archive or restore a decision for both parents (confirmed first)"
+    },
+    {
       "name": "ofw_healthcheck",
       "description": "Report whether the OFW credential resolved and the API accepted it, and what to fix if not"
     },

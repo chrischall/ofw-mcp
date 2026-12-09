@@ -54,6 +54,11 @@ const EXPECTED_INTENT: Record<string, string> = {
   ofw_create_expense: 'change',
   ofw_list_journal_entries: 'lookup',
   ofw_create_journal_entry: 'change',
+  ofw_list_decisions: 'lookup',
+  ofw_get_decision: 'lookup',
+  ofw_create_decision: 'change',
+  ofw_set_decision_agreement: 'change',
+  ofw_set_decision_archived: 'change',
 };
 
 const ENV_KEYS = ['OFW_WRITE_MODE', 'OFW_EXPENSE_ONLY', 'OFW_EXPENSE_UPLOAD_ONLY'] as const;
