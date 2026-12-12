@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.32.0](https://github.com/chrischall/ofw-mcp/compare/v2.31.0...v2.32.0) (2026-12-12)
+
+
+### Features
+
+* report all unread inbox messages on every sync ([#480](https://github.com/chrischall/ofw-mcp/issues/480)) ([b76abd9](https://github.com/chrischall/ofw-mcp/commit/b76abd9d54bc198850ddd5767bc5ec428bbbf55b))
+
 ## [2.31.0](https://github.com/chrischall/ofw-mcp/compare/v2.30.0...v2.31.0) (2026-12-09)
 
 
