@@ -135,7 +135,7 @@ Read-only tools run automatically. Writes that reach your co-parent or the court
 | `ofw_list_message_folders` | Folders (system and your own) with unread counts — **get folder IDs here before listing messages** | Auto | any |
 | `ofw_list_messages` | Messages in a folder. Inbox and sent come from the local cache; any other folder (one you created, Archived, Action Items) is read live by id or name — subjects, senders and dates, no bodies | Auto | any |
 | `ofw_get_message` | Full content of a single message | Auto | any |
-| `ofw_sync_messages` | Sync messages into the local cache and list every new message (`newMessages`). Unread inbox bodies are left unfetched, so a sync never marks anything read unless you ask for it; if it ever does, the response says so (`warning`, `markedRead`) | Auto | any |
+| `ofw_sync_messages` | Sync messages into the local cache and list every new message (`newMessages`), plus every inbox message still unread however old (`pendingUnread`, with how long each has waited). Unread inbox bodies are left unfetched, so a sync never marks anything read unless you ask for it; if it ever does, the response says so (`warning`, `markedRead`) | Auto | any |
 | `ofw_get_unread_sent` | Sent messages a recipient hasn't read yet (from local cache) | Auto | any |
 | `ofw_check_freshness` | Cheap live check that the cache still matches OFW — per id, whether it is still a `draft` or was `sent`/`deleted`, without a full sync | Auto | any |
 | `ofw_status` | **One live call for "where does everything stand?"** — the full verified draft inventory, and the current state of any ids or draft keys | Auto | any |
@@ -411,6 +411,8 @@ The one other host the server contacts is `*.oaiusercontent.com`, and only for `
 On a hosted connector the server also reaches mcp-host's own blob store (`MCP_BLOB_BASE_URL`, the gateway that serves the connector) with signed requests and no OFW credential. It stores `.ics` exports and download links, and reads (then deletes) files you upload through `uploadSlots`.
 
 ## Upgrading
+
+**Next release — `ofw_sync_messages` `unreadInbox` is renamed `newUnreadInbox`.** It only ever listed unread inbox messages first cached by that call, and the old name read as "everything unread". `unreadInbox` is still emitted as a deprecated alias for one minor release, then removed. For the whole unread set read the new `pendingUnread` (and `pendingUnreadCount` / `unreadInboxCount`) instead. The cache schema moves to v4 (`messages.first_cached_at`) automatically on first open; messages cached before that report `firstSeenByServerAt: null`.
 
 **2.27.4 — `ofw_sync_messages` `unreadInbox` now reports the inbox as it was before the sync.** It used to drop any message the same call opened. Now a message opened by `fetchUnreadBodies` stays in `unreadInbox` with `bodyFetched: true`, and is also listed in `markedRead`. If you read every `unreadInbox` entry as "still unread", skip the ones with `bodyFetched: true` (or use `markedRead`). Without `fetchUnreadBodies` nothing changes: a sync does not open unread inbox messages, so every entry is still unread.
 
