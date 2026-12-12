@@ -136,7 +136,7 @@ Read-only tools run automatically. Writes that reach your co-parent or the court
 | `ofw_list_messages` | Messages in a folder. Inbox and sent come from the local cache; any other folder (one you created, Archived, Action Items) is read live by id or name — subjects, senders and dates, no bodies | Auto | any |
 | `ofw_get_message` | Full content of a single message | Auto | any |
 | `ofw_sync_messages` | Sync messages into the local cache and list every new message (`newMessages`), plus every inbox message still unread however old (`pendingUnread`, with how long each has waited). Unread inbox bodies are left unfetched, so a sync never marks anything read unless you ask for it; if it ever does, the response says so (`warning`, `markedRead`) | Auto | any |
-| `ofw_get_unread_sent` | Sent messages a recipient hasn't read yet (from local cache) | Auto | any |
+| `ofw_get_unread_sent` | Sent messages a recipient hasn't read yet (from local cache); `totalUnread`/`unreadByRecipient` count all cached sent messages, whatever the page | Auto | any |
 | `ofw_check_freshness` | Cheap live check that the cache still matches OFW — per id, whether it is still a `draft` or was `sent`/`deleted`, without a full sync | Auto | any |
 | `ofw_status` | **One live call for "where does everything stand?"** — the full verified draft inventory, and the current state of any ids or draft keys | Auto | any |
 | `ofw_download_attachment` | Download a message attachment to disk, inline as extracted content / bytes, or (hosted) as a private expiring link | Auto | any |

@@ -138,3 +138,54 @@ export async function pendingUnreadReport(cache: CacheStore, now: number = Date.
 export function pendingUnreadNote(count: number): string {
   return `UNREAD INBOX: ${count} message${count === 1 ? ' is' : 's are'} still unread on OurFamilyWizard (pendingUnread lists ${count === 1 ? 'it' : 'them'}, however long ago ${count === 1 ? 'it was' : 'they were'} first synced). newUnreadInbox lists only those first cached by THIS call. Reading one with ofw_get_message(id) marks it read.`;
 }
+
+/**
+ * The recipients who have not viewed a SENT message — the one rule
+ * `ofw_get_unread_sent` lists by, and the one every unread-sent count uses
+ * (issue #482), so a count and the list it summarises can never disagree.
+ * A recipient with no recorded view time counts as not having viewed it.
+ */
+export function unreadByOf(row: Pick<MessageRow, 'recipients'>): string[] {
+  return row.recipients.filter((r) => r.viewedAt === null).map((r) => r.name);
+}
+
+export interface UnreadSentSummary {
+  /** Cached sent messages with at least one recipient who has not viewed them. */
+  unreadSentCount: number;
+  /**
+   * Per recipient name, how many of those messages that recipient has not
+   * viewed — so the co-parent's count stands apart from stale ones (a child
+   * or the parenting coordinator on an old thread). Largest count first.
+   */
+  unreadSentByRecipient: Record<string, number>;
+}
+
+/** Count unread-sent messages over the rows given (see {@link unreadByOf}). */
+export function summarizeUnreadSent(rows: Array<Pick<MessageRow, 'recipients'>>): UnreadSentSummary {
+  let unreadSentCount = 0;
+  const byName = new Map<string, number>();
+  for (const row of rows) {
+    const names = new Set(unreadByOf(row));
+    if (names.size === 0) continue;
+    unreadSentCount += 1;
+    for (const name of names) byName.set(name, (byName.get(name) ?? 0) + 1);
+  }
+  const ordered = [...byName].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  return { unreadSentCount, unreadSentByRecipient: Object.fromEntries(ordered) };
+}
+
+/**
+ * The unread-sent counts over EVERY cached sent message, from the cache alone:
+ * no request, no body fetched, nothing marked read. A sent message's view
+ * times belong to its recipients, so reading them here cannot stamp anything.
+ */
+export async function unreadSentSummary(cache: CacheStore): Promise<UnreadSentSummary> {
+  return summarizeUnreadSent(await cache.listMessages({ folder: 'sent', page: 1, size: 100_000 }));
+}
+
+/** The sync note line naming how many sent messages a recipient has not opened. */
+export function unreadSentNote(summary: UnreadSentSummary): string {
+  const n = summary.unreadSentCount;
+  const by = Object.entries(summary.unreadSentByRecipient).map(([name, count]) => `${name} ${count}`).join(', ');
+  return `UNREAD SENT: ${n} sent message${n === 1 ? ' has' : 's have'} not been opened by at least one recipient (by recipient: ${by}). ofw_get_unread_sent lists them. These counts come from cached view times, which move only when a sync refreshes the sent folder.`;
+}
