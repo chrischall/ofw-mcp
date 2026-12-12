@@ -141,6 +141,13 @@ export interface ListMessagesOptions {
   // Only inbox rows we have never opened (fetched_body_at null) — the rows
   // whose body `qBodyReadOnly` leaves unsearched. Used to count them.
   unopenedInboxOnly?: boolean;
+  // Only rows whose id is in this set (an empty set matches nothing), or
+  // only rows whose id is NOT in it. ofw_list_messages' `unread` filter
+  // (issue #477) passes the cached unread inbox ids here, so read state —
+  // which `deriveRead` decides from signals SQL cannot all express — still
+  // filters in SQL, ahead of LIMIT/OFFSET, and `total` stays honest.
+  idIn?: number[];
+  idNotIn?: number[];
 }
 
 export type MessageFilter = Omit<ListMessagesOptions, 'page' | 'size' | 'sort'>;
@@ -199,6 +206,12 @@ export interface CacheStore {
   listAttachmentsForMessage(messageId: number): Promise<AttachmentRow[]>;
   upsertAttachmentForMessage(input: UpsertAttachmentInput): Promise<void>;
   markAttachmentDownloaded(fileId: number, path: string): Promise<void>;
+  /**
+   * When each message row was FIRST cached (issue #479), present rows only,
+   * one query. `firstCachedAt` is null for a row cached before schema v4
+   * recorded it — never a guess. Empty ids → [].
+   */
+  getFirstCachedAt(ids: number[]): Promise<Array<{ id: number; firstCachedAt: string | null }>>;
 }
 
 // ── DB row shapes ──
@@ -384,10 +397,15 @@ export const SCHEMA_STATEMENTS = [
 export const MIGRATIONS = [
   // Resumable deep-sync cursor. Absent/NULL → SyncState.resumePage null.
   'ALTER TABLE sync_state ADD COLUMN resume_page INTEGER',
+  // v4: when a message row was first cached (issue #479). Set on INSERT only,
+  // never on update, so a re-sync cannot move it. Rows cached before this
+  // column existed keep NULL: their first-cache time is unknown, and a
+  // backfilled guess (last_seen_at, or now) would read as a fact.
+  'ALTER TABLE messages ADD COLUMN first_cached_at TEXT',
 ];
 
 /** The schema version stamped into the `meta` table on open. */
-export const SCHEMA_VERSION = '3';
+export const SCHEMA_VERSION = '4';
 
 // Build the WHERE clause + bound params for message queries. listMessages and
 // countMessages share this so the filter semantics can't drift.
@@ -408,6 +426,18 @@ function buildMessageFilter(opts: MessageFilter): { where: string; params: SqlPa
   }
   if (opts.unopenedInboxOnly) {
     wheres.push("folder = 'inbox' AND fetched_body_at IS NULL");
+  }
+  if (opts.idIn !== undefined) {
+    if (opts.idIn.length === 0) {
+      wheres.push('0');
+    } else {
+      wheres.push(`id IN (${opts.idIn.map(() => '?').join(', ')})`);
+      params.push(...opts.idIn);
+    }
+  }
+  if (opts.idNotIn !== undefined && opts.idNotIn.length > 0) {
+    wheres.push(`id NOT IN (${opts.idNotIn.map(() => '?').join(', ')})`);
+    params.push(...opts.idNotIn);
   }
   if (opts.q !== undefined && opts.q.length > 0) {
     const pattern = `%${opts.q}%`;
@@ -449,11 +479,13 @@ export class OFWCacheCore {
   }
 
   upsertMessage(row: MessageRow): void {
+    const now = new Date().toISOString();
     this.db.run(
       `INSERT INTO messages (
          id, folder, subject, from_user, sent_at, recipients_json,
-         body, fetched_body_at, reply_to_id, chain_root_id, list_data_json, last_seen_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         body, fetched_body_at, reply_to_id, chain_root_id, list_data_json, last_seen_at,
+         first_cached_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          folder=excluded.folder,
          subject=excluded.subject,
@@ -478,9 +510,21 @@ export class OFWCacheCore {
         nullish(row.replyToId),
         nullish(row.chainRootId),
         JSON.stringify(row.listData ?? null),
-        new Date().toISOString(),
+        now,
+        // first_cached_at: written by the INSERT only — the ON CONFLICT update
+        // above deliberately leaves it out.
+        now,
       ],
     );
+  }
+
+  getFirstCachedAt(ids: number[]): Array<{ id: number; firstCachedAt: string | null }> {
+    if (ids.length === 0) return [];
+    const rows = this.db.all(
+      `SELECT id, first_cached_at FROM messages WHERE id IN (${ids.map(() => '?').join(', ')})`,
+      ids,
+    ) as Array<{ id: number; first_cached_at: string | null }>;
+    return rows.map((r) => ({ id: r.id, firstCachedAt: r.first_cached_at }));
   }
 
   /**
@@ -888,5 +932,8 @@ export class LocalCacheStore implements CacheStore {
   }
   async markAttachmentDownloaded(fileId: number, path: string): Promise<void> {
     this.core.markAttachmentDownloaded(fileId, path);
+  }
+  async getFirstCachedAt(ids: number[]): Promise<Array<{ id: number; firstCachedAt: string | null }>> {
+    return this.core.getFirstCachedAt(ids);
   }
 }

@@ -102,6 +102,8 @@ const TIMESTAMP_KEYS = new Set([
   // verbatim precisely so it can never be rendered as a real time.
   'viewedAtCheckedAt',
   'syncedAt',
+  // When THIS server first cached a message (issue #479); UTC.
+  'firstSeenByServerAt',
   'downloadedAt',
   'recordedAt',
   'expiresAt',

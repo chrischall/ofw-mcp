@@ -52,6 +52,7 @@ import { displayTimeZone, formatInstant, normalizeTimestampsInValue, nowNaiveWal
 import { READ_OVERRIDE_NOTE, UNREAD_ON_NO_READ_DAY, auditReadOverride, readingBlockedToday } from '../read-days.js';
 import type { ReadingBlocked } from '../read-days.js';
 import { BODY_FORMAT_DESCRIPTION, prepareBody } from './plain-text.js';
+import { OLDEST_UNREAD_THRESHOLD_HOURS, pendingUnreadNote, pendingUnreadReport, PENDING_UNREAD_CAP, unreadAgeFields, unreadInboxIds } from './unread.js';
 
 /** Why a draft has no draftKey — said instead of a bare null. */
 export const DRAFT_KEY_NULL_REASON =
@@ -613,6 +614,7 @@ export function registerMessageTools(
       since: z.string().describe('ISO date or datetime — only messages with sent_at >= since (inclusive). A value with an offset or Z is compared as that instant; a naive value is read as the account\'s local time (DISPLAY_TZ)').optional(),
       until: z.string().describe('ISO date or datetime — only messages with sent_at < until (exclusive). A value with an offset or Z is compared as that instant; a naive value is read as the account\'s local time (DISPLAY_TZ)').optional(),
       q: z.string().describe('Substring match on subject AND body (case-insensitive). Use to find messages on a specific topic.').optional(),
+      unread: z.boolean().describe('Filter INBOX messages by read state, from the cache (no request, nothing marked read). unread:true returns every inbox message still unread, however old — the way to find them without listing a date range — each with unreadFor (time since sent) and firstSeenByServerAt (when this server first cached it, or null); unread:false returns inbox messages already read. Either value implies folderId "inbox" (sent messages carry no read state of yours; ofw_get_unread_sent covers those) and is refused with folderId "sent" or a live folder. Combines with since/until/q; total, complete and nextPage count the filtered set.').optional(),
       sort: z.enum(['newest', 'oldest']).describe('Result order: "newest" (default, newest first) or "oldest" (oldest first). This decides which end a truncated page keeps — with "newest" page 1 of a wide date range holds its most RECENT slice, with "oldest" its earliest. Use "oldest" to start at the old end of a range instead of paging to it.').optional(),
       autoRefresh: z.boolean().describe(AUTO_REFRESH_DESC).optional(),
       overrideNoReadDay: overrideNoReadDayParam,
@@ -639,12 +641,12 @@ export function registerMessageTools(
       // The cache filters run in SQL over cached rows; OFW's list endpoint has
       // no equivalent, so a filter here would be silently ignored — and an
       // unfiltered page read as a filtered one is a wrong answer, not a slow one.
-      const unsupported = (['since', 'until', 'q'] as const).filter((k) => args[k] !== undefined);
+      const unsupported = (['since', 'until', 'q', 'unread'] as const).filter((k) => args[k] !== undefined);
       if (unsupported.length > 0) {
         return jsonErrorResponse({
           result: 'UNSUPPORTED_FILTER',
           reason: `${unsupported.join(', ')} ${unsupported.length === 1 ? 'is' : 'are'} not supported for the "${liveFolder.name ?? liveFolder.id}" folder: it is read live from OurFamilyWizard, not from the cache, and OurFamilyWizard's folder listing cannot filter.`,
-          remedy: 'Re-call without since/until/q and page through the folder (newest first, or sort:"oldest").',
+          remedy: 'Re-call without since/until/q/unread and page through the folder (newest first, or sort:"oldest").',
           complete: false,
           note: 'No messages were looked up.',
         });
@@ -742,6 +744,23 @@ export function registerMessageTools(
       }
     }
 
+    // `unread` is an INBOX read state (issue #477). A sent message's `read`
+    // means a recipient viewed it — a different question, with its own tool —
+    // so the filter implies the inbox and refuses the sent folder rather than
+    // answering it with a different meaning.
+    if (args.unread !== undefined) {
+      if (folder === 'sent') {
+        return jsonErrorResponse({
+          result: 'INVALID_FILTER',
+          reason: 'unread filters INBOX messages by your read state; sent messages carry no read state of yours.',
+          remedy: 'Re-call with folderId "inbox" (or omit folderId), or use ofw_get_unread_sent for sent messages the recipient has not opened.',
+          complete: false,
+          note: 'No messages were looked up. This says NOTHING about what is in the cache.',
+        });
+      }
+      folder = 'inbox';
+    }
+
     // sent_at is stored as OFW's naive local wall clock, so the bounds are
     // compared as strings. Convert an offset/Z bound to that same form first —
     // a raw compare shifts the boundary by the UTC offset, which can move a
@@ -773,7 +792,7 @@ export function registerMessageTools(
     const noReadDay = readingBlockedToday();
     const overriding = noReadDay !== null && args.overrideNoReadDay === true;
     const blocked = overriding ? null : noReadDay;
-    const filter = { folder, since: bounds.since, until: bounds.until, q: args.q, qBodyReadOnly: blocked !== null };
+    const baseFilter = { folder, since: bounds.since, until: bounds.until, q: args.q, qBodyReadOnly: blocked !== null };
 
     const { value, refreshed, unverifiedEmpty } = await guardedCacheRead({
       client,
@@ -782,6 +801,15 @@ export function registerMessageTools(
       autoRefresh: args.autoRefresh ?? getAutoRefreshStaleReads(),
       isEmpty: (v) => v.total === 0,
       read: async () => {
+        // Read state is decided by deriveRead, whose signals (a recipient
+        // view time, the list's `read` flag) SQL cannot all express, so the
+        // cached unread ids are worked out first and the filter applied as an
+        // id set — before LIMIT/OFFSET, so total and nextPage stay honest.
+        // Inside read(), so an autoRefresh re-read sees the refreshed set.
+        const unreadIds = args.unread === undefined ? undefined : await unreadInboxIds(cache);
+        const filter = unreadIds === undefined
+          ? baseFilter
+          : { ...baseFilter, ...(args.unread ? { idIn: unreadIds } : { idNotIn: unreadIds }) };
         const total = await cache.countMessages(filter);
         // Reconcile each row's read state at read time: the cached list flags
         // can be stale (a message read after it was first scraped), so `read`
@@ -802,11 +830,16 @@ export function registerMessageTools(
         freshness: value.freshness,
         refreshed,
         remedy: `Call ofw_sync_messages(folders:${JSON.stringify(folders)}) and retry, or re-call this tool with autoRefresh:true. ofw_check_freshness is the cheap live alternative when you only need to confirm a specific message.`,
-        extra: { page, size, filters: { folderId: folderArg, since: args.since, until: args.until, q: args.q } },
+        extra: { page, size, filters: { folderId: folderArg, since: args.since, until: args.until, q: args.q, unread: args.unread } },
       });
     }
 
-    const { messages, total, freshness } = value;
+    const { total, freshness } = value;
+    // unread:true rows say how long each has waited (issue #479): unreadFor
+    // from sentAt, firstSeenByServerAt from when this cache first stored it
+    // (null for a row cached before that was recorded). Cache only.
+    const ages = args.unread === true ? await unreadAgeFields(cache, value.messages, Date.now()) : undefined;
+    const messages = ages === undefined ? value.messages : value.messages.map((m) => ({ ...m, ...ages.get(m.id)! }));
     if (brief) {
       return briefResult(messages.map(briefMessageLine), {
         shown: messages.length,
@@ -869,7 +902,9 @@ export function registerMessageTools(
     // then narrowed by deriveRead, so a message read on the web app but never
     // fetched here is not reported as one the day hid.
     let bodySearchSkipped = 0;
-    if (blocked !== null && args.q !== undefined && args.q.length > 0 && folder !== 'sent') {
+    // unread:false leaves every unread inbox message out of the result, so
+    // none of them is a match the day kept from being searched.
+    if (blocked !== null && args.q !== undefined && args.q.length > 0 && folder !== 'sent' && args.unread !== false) {
       const unopened = await cache.listMessages({
         folder: 'inbox', since: bounds.since, until: bounds.until, unopenedInboxOnly: true, page: 1, size: 100_000,
       });
@@ -2590,7 +2625,7 @@ Up to ${MAX_FILES_PER_CALL} files per call; each must be non-empty and at most 2
     _meta: familyMeta('other'),
     // Destructive: fetchUnreadBodies:true stamps a co-parent-visible "First
     // Viewed" time on every unread inbox message it touches — irreversible.
-    description: 'Sync messages from OurFamilyWizard into the local cache. A sync NEVER marks a message read unless fetchUnreadBodies is set: a new inbox message that OFW does not list as read is cached from the list (sender, date, subject) WITHOUT its body, because fetching the body is what stamps a co-parent-visible "First Viewed" time. Every response says what arrived: newMessages lists each message first cached by THIS call — inbox and sent, newest first, with read (its state before the sync) and bodyFetched; newMessagesTotal and newMessagesTruncated give the full count when more than ' + NEW_MESSAGES_CAP + ' arrived (ofw_list_messages pages through the rest). unreadInbox lists the new inbox messages that were unread when the sync began; bodyFetched:false means still unread on OFW — call ofw_get_message(id) to read one, which marks it read. If this call DID mark anything read (fetchUnreadBodies, or a stamp it detected but did not intend), the response LEADS with a warning and lists each in markedRead with reason "fetchUnreadBodies" or "unexpected"; markedRead is omitted when nothing was marked, and markedReadCount is always present. Returns counts per folder too. EVERY call re-checks the newest page first, so new messages are picked up promptly even while an old-history backfill is still running; only then does it spend what is left of its budget advancing that backfill. Pass deep:true to walk all OFW pages instead of stopping at the first all-cached page (use to backfill suspected gaps). Sync is BOUNDED and RESUMABLE: on hosted deployments a per-call OFW-request budget (env OFW_SYNC_MAX_REQUESTS, or the maxRequests argument) caps how far one call walks; when the budget is hit the response reports done:false with a note — call again with the SAME arguments to resume. done:false means older history is still being backfilled; it does NOT mean recent messages are missing. Local installs are unbounded by default (done is always true). On a server-configured no-read day (OFW_READ_DAYS / OFW_NO_READ_DAYS) a sync only protects unread inbox messages: it keeps syncing and fetching bodies for sent and already-read messages as on any day, and fetchUnreadBodies (argument or OFW_FETCH_UNREAD_BODIES) is refused, reported in unreadBodies.gate. Under overrideNoReadDay, fetchUnreadBodies:true on this call opens unread inbox messages as on a reading day; the env default alone does not.' + OVERRIDE_DESCRIPTION,
+    description: 'Sync messages from OurFamilyWizard into the local cache. A sync NEVER marks a message read unless fetchUnreadBodies is set: a new inbox message that OFW does not list as read is cached from the list (sender, date, subject) WITHOUT its body, because fetching the body is what stamps a co-parent-visible "First Viewed" time. Every response says what arrived: newMessages lists each message first cached by THIS call — inbox and sent, newest first, with read (its state before the sync) and bodyFetched; newMessagesTotal and newMessagesTruncated give the full count when more than ' + NEW_MESSAGES_CAP + ' arrived (ofw_list_messages pages through the rest). newUnreadInbox lists only the NEW inbox messages (first cached by this call) that were unread when the sync began; bodyFetched:false means still unread on OFW (unreadInbox is a deprecated alias of it and will be removed). It is NOT the whole unread picture: pendingUnread lists EVERY inbox message still unread in the cache, however long ago an earlier sync first cached it (newest first, capped at ' + PENDING_UNREAD_CAP + ', with pendingUnreadCount and pendingUnreadTruncated emitted first; unreadInboxCount is the same count) — check it before saying nothing is unread. Each entry carries unreadFor (time since it was sent, e.g. "41h") and firstSeenByServerAt (when this server first cached it; null for messages cached before that was recorded), and the note calls out the OLDEST UNREAD message once it has waited ' + OLDEST_UNREAD_THRESHOLD_HOURS + 'h or more. It comes from the cache alone and never marks anything read. Call ofw_get_message(id) to read one, which marks it read. If this call DID mark anything read (fetchUnreadBodies, or a stamp it detected but did not intend), the response LEADS with a warning and lists each in markedRead with reason "fetchUnreadBodies" or "unexpected"; markedRead is omitted when nothing was marked, and markedReadCount is always present. Returns counts per folder too. EVERY call re-checks the newest page first, so new messages are picked up promptly even while an old-history backfill is still running; only then does it spend what is left of its budget advancing that backfill. Pass deep:true to walk all OFW pages instead of stopping at the first all-cached page (use to backfill suspected gaps). Sync is BOUNDED and RESUMABLE: on hosted deployments a per-call OFW-request budget (env OFW_SYNC_MAX_REQUESTS, or the maxRequests argument) caps how far one call walks; when the budget is hit the response reports done:false with a note — call again with the SAME arguments to resume. done:false means older history is still being backfilled; it does NOT mean recent messages are missing. Local installs are unbounded by default (done is always true). On a server-configured no-read day (OFW_READ_DAYS / OFW_NO_READ_DAYS) a sync only protects unread inbox messages: it keeps syncing and fetching bodies for sent and already-read messages as on any day, and fetchUnreadBodies (argument or OFW_FETCH_UNREAD_BODIES) is refused, reported in unreadBodies.gate. Under overrideNoReadDay, fetchUnreadBodies:true on this call opens unread inbox messages as on a reading day; the env default alone does not.' + OVERRIDE_DESCRIPTION,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: z.object({
       folders: z.array(z.enum(['inbox', 'sent', 'drafts'])).min(1).describe('Folders to sync (default: all three). Must be non-empty if given — an empty list would sync nothing while reporting success.').optional(),
@@ -2687,11 +2722,11 @@ Up to ${MAX_FILES_PER_CALL} files per call; each must be non-empty and at most 2
         }
       }
       const opened = new Set(rows.map((row) => row.id));
-      // unreadInbox keeps its PRE-sync meaning (these were unread when this
+      // newUnreadInbox keeps its PRE-sync meaning (these were unread when this
       // call began), so an opened message stays listed — now bodyFetched.
       // newMessages agrees, and the warning, markedReadCount and both note
       // lines are recomputed so one payload never carries two counts.
-      result.unreadInbox = result.unreadInbox.map((hint) => (opened.has(hint.id) ? { ...hint, bodyFetched: true } : hint));
+      result.newUnreadInbox = result.newUnreadInbox.map((hint) => (opened.has(hint.id) ? { ...hint, bodyFetched: true } : hint));
       result.newMessages = result.newMessages.map((m) => (opened.has(m.id) ? { ...m, bodyFetched: true } : m));
       refreshReadReporting(result);
       unreadBodies = { requested: true, fetched: true, opened: [...opened], ...(remaining > 0 ? { remaining } : {}) };
@@ -2703,17 +2738,39 @@ Up to ${MAX_FILES_PER_CALL} files per call; each must be non-empty and at most 2
       source: 'cache',
       folders: args.folders ?? ['inbox', 'sent', 'drafts'],
     });
+    // EVERY still-unread inbox message, whichever sync first cached it (issue
+    // #475). Read from the cache after every open above, with no request:
+    // nothing here can mark anything read. Subject/sender/time only, so a
+    // no-read day has nothing to withhold.
+    const pending = await pendingUnreadReport(cache);
+    if (pending.pendingUnreadCount > 0) {
+      // The oldest one is called out by name once it has waited past the
+      // threshold (issue #479): a two-day-old unread message must not read
+      // the same as one from five minutes ago.
+      result.note = [result.note, pendingUnreadNote(pending.pendingUnreadCount), pending.oldestUnreadNote]
+        .filter((n) => n !== undefined).join('\n\n');
+    }
     // Emitted order is load-bearing (see "Paging state is emitted BEFORE the
     // data array" in CLAUDE.md): the warning first, so even a truncated read
     // learns that this sync marked messages read; the counts
-    // (newMessagesTotal / newMessagesTruncated / markedReadCount) next; the
-    // newMessages array LAST.
+    // (pendingUnreadCount / newMessagesTotal / newMessagesTruncated /
+    // markedReadCount) next; the pendingUnread and newMessages arrays LAST.
     const { warning, newMessages, ...rest } = result;
     return jsonResponse({
       ...(warning ? { warning } : {}),
+      pendingUnreadCount: pending.pendingUnreadCount,
+      pendingUnreadTruncated: pending.pendingUnreadTruncated,
+      // The side-effect-free unread count (issue #478): the same cache-derived
+      // number ofw_status reports, under one name across both tools. Unlike
+      // ofw_get_notifications it touches no endpoint that updates last-seen.
+      unreadInboxCount: pending.pendingUnreadCount,
       ...rest,
       ...(unreadBodies ? { unreadBodies } : {}),
       freshness,
+      // DEPRECATED alias of newUnreadInbox (issue #476), kept for one minor
+      // release so an existing caller does not silently lose the field.
+      unreadInbox: rest.newUnreadInbox,
+      pendingUnread: pending.pendingUnread,
       newMessages,
     });
   });
@@ -2821,7 +2878,7 @@ Up to ${MAX_FILES_PER_CALL} files per call; each must be non-empty and at most 2
     _meta: familyMeta('other'),
     // Not read-only, and destructive, for the same reason as
     // ofw_check_freshness: allowMarkRead:true can stamp "First Viewed".
-    description: 'ONE live call that answers "where does everything stand?". This is the call that should back any status summary about drafts or specific messages — never session memory, and never a cached read alone. With no arguments it returns the FULL current draft inventory, verified against OurFamilyWizard. Pass ids and/or draftKeys to get each one\'s live lifecycle `state` ("draft" | "sent" | "received" | "deleted" | "unknown") with `sentAt` and `viewedAt`. A draftKey is the stable identity ofw_save_draft returns: editing a draft mints a new OFW id every time (create-then-delete), so the key is the only way to ask "what happened to the thing I was working on?" — it resolves to the chain\'s current id and keeps resolving after the draft is SENT (state:"sent" with sentMessageId). The top-level `complete` is true ONLY when every part of this snapshot was verified live; if it is false, do not state a draft count or a lifecycle claim from this payload.',
+    description: 'ONE live call that answers "where does everything stand?". This is the call that should back any status summary about drafts or specific messages — never session memory, and never a cached read alone. With no arguments it returns the FULL current draft inventory, verified against OurFamilyWizard. Pass ids and/or draftKeys to get each one\'s live lifecycle `state` ("draft" | "sent" | "received" | "deleted" | "unknown") with `sentAt` and `viewedAt`. A draftKey is the stable identity ofw_save_draft returns: editing a draft mints a new OFW id every time (create-then-delete), so the key is the only way to ask "what happened to the thing I was working on?" — it resolves to the chain\'s current id and keeps resolving after the draft is SENT (state:"sent" with sentMessageId). The top-level `complete` is true ONLY when every part of this snapshot was verified live; if it is false, do not state a draft count or a lifecycle claim from this payload. Every call also returns unreadInboxCount: how many inbox messages are still unread, counted from the local cache with no request (so nothing is marked read and your last-seen status is not touched, unlike ofw_get_notifications). This call does not sync the inbox, so check unreadInboxFreshness before relying on it; ofw_sync_messages refreshes it and lists them in pendingUnread. It does not affect `complete`.',
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: z.object({
       ids: z.array(z.number()).describe(`Message/draft ids to resolve to a live state (combined with draftKeys, max ${MAX_FRESHNESS_IDS} probes per call).`).optional(),
@@ -2965,16 +3022,25 @@ Up to ${MAX_FILES_PER_CALL} files per call; each must be non-empty and at most 2
       incomplete.push(`${truncated} of ${allTargets.length} requested ids/draftKeys were not probed (per-call cap of ${MAX_FRESHNESS_IDS})`);
     }
 
+    // Side-effect-free unread inbox count (issue #478), from the CACHE: no
+    // request, so nothing is marked read and last-seen is not touched — which
+    // ofw_get_notifications cannot promise. This call does not sync the inbox,
+    // so the count carries the inbox's own freshness, and a stale one says so.
+    const unreadInboxCount = (await unreadInboxIds(cache)).length;
+    const unreadInboxFreshness = await buildFreshness(cache, { source: 'cache', folders: ['inbox'] });
+
     const complete = incomplete.length === 0;
     return jsonResponse({
       checkedAt: new Date().toISOString(),
       probeRequests,
+      unreadInboxCount,
       ...(drafts !== undefined ? { drafts, draftCount: drafts.length, draftInventoryComplete: inventoryComplete } : {}),
       ...(requested.length > 0 ? { requested } : {}),
       complete,
       ...(complete
         ? {}
         : { incompleteReasons: incomplete, note: 'complete:false — this snapshot is NOT a verified statement of current state. Do not report a draft count or say whether something was sent from it; resolve the reasons above (usually by calling ofw_sync_messages, or re-calling with allowMarkRead:true) and ask again.' }),
+      unreadInboxFreshness,
       ...(inventoryFreshness !== undefined ? { freshness: inventoryFreshness } : {}),
     });
   });

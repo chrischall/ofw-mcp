@@ -127,3 +127,50 @@ describe('OFWCacheCore requireString guard', () => {
       .toThrow(/cache: messages\.subject is required \(got null\)/);
   });
 });
+
+// Schema v4 (issue #479): first_cached_at. A DB from before it gains the
+// column on open, keeps NULL for every row it already held (their first-cache
+// time is unknown, and a backfilled guess would read as fact), and records the
+// time for rows inserted from then on — on INSERT only, never on update.
+describe('OFWCacheCore first_cached_at migration (schema v4)', () => {
+  let dir: string;
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('adds the column to a pre-v4 DB; old rows report null, new rows a time that a re-sync never moves', () => {
+    dir = mkdtempSync(join(tmpdir(), 'ofw-cache-v4-'));
+    const dbPath = join(dir, 'cache.db');
+    // A v3 messages table, as an older release created it, holding one row.
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`CREATE TABLE messages (
+      id INTEGER PRIMARY KEY, folder TEXT NOT NULL, subject TEXT NOT NULL, from_user TEXT NOT NULL,
+      sent_at TEXT NOT NULL, recipients_json TEXT NOT NULL, body TEXT, fetched_body_at TEXT,
+      reply_to_id INTEGER, chain_root_id INTEGER, list_data_json TEXT NOT NULL, last_seen_at TEXT NOT NULL)`);
+    raw.exec(`INSERT INTO messages VALUES (1, 'inbox', 'Old', '', '2026-12-01T09:00:00', '[]', NULL, NULL, NULL, NULL, '{}', '2026-12-01T09:05:00Z')`);
+    raw.close();
+
+    const cache = OFWCache.open(dbPath);
+    try {
+      expect(cache.core.getMeta('schema_version')).toBe('4');
+      const row: MessageRow = {
+        id: 2, folder: 'inbox', subject: 'New', fromUser: '', sentAt: '2026-12-11T09:00:00',
+        recipients: [], body: null, fetchedBodyAt: null, replyToId: null, chainRootId: null, listData: {},
+      };
+      cache.core.upsertMessage(row);
+      // Re-upserting the pre-v4 row (a later sync) must not invent a time for it.
+      cache.core.upsertMessage({ ...row, id: 1, subject: 'Old' });
+      const before = new Map(cache.core.getFirstCachedAt([1, 2, 99]).map((r) => [r.id, r.firstCachedAt]));
+      expect(before.get(1)).toBeNull();
+      expect(before.get(2)).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+      expect(before.has(99)).toBe(false);
+      // An update of the v4 row keeps its first-cache time.
+      cache.core.upsertMessage({ ...row, body: 'opened', fetchedBodyAt: '2026-12-12T00:00:00Z' });
+      expect(cache.core.getFirstCachedAt([2])[0].firstCachedAt).toBe(before.get(2));
+      expect(cache.core.getFirstCachedAt([])).toEqual([]);
+    } finally {
+      cache.close();
+    }
+  });
+});
