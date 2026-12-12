@@ -8925,3 +8925,69 @@ describe('ofw_list_messages unread filter (#477)', () => {
     }
   });
 });
+
+describe('side-effect-free unreadInboxCount (#478)', () => {
+  const folders = {
+    systemFolders: [
+      { id: '1', folderType: 'INBOX' },
+      { id: '2', folderType: 'SENT_MESSAGES' },
+      { id: '3', folderType: 'DRAFTS' },
+    ],
+  };
+  const seedUnread = (): void => {
+    upsertMessage(sampleMessageRow({ id: 41, folder: 'inbox', subject: 'U1', body: null, fetchedBodyAt: null, recipients: [], listData: { read: false } }));
+    upsertMessage(sampleMessageRow({ id: 42, folder: 'inbox', subject: 'U2', body: null, fetchedBodyAt: null, recipients: [], listData: { read: false } }));
+    upsertMessage(sampleMessageRow({ id: 43, folder: 'inbox', subject: 'R', body: 'b', fetchedBodyAt: '2026-12-01T10:00:00Z' }));
+  };
+  // A mock OFW that only ever answers list/folder calls; it records every path.
+  const listOnlyClient = () => {
+    const client = new OFWClient();
+    const spy = vi.spyOn(client, 'request').mockImplementation(async (_m: string, path: string) => {
+      if (path.startsWith('/pub/v1/messageFolders')) return folders;
+      return { data: [] };
+    });
+    return { client, spy };
+  };
+  const paths = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([, p]) => String(p));
+
+  it('ofw_sync_messages reports it from the cache, equal to pendingUnreadCount', async () => {
+    seedUnread();
+    const { client, spy } = listOnlyClient();
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.unreadInboxCount).toBe(2);
+    expect(parsed.unreadInboxCount).toBe(parsed.pendingUnreadCount);
+    expect(parsed.markedReadCount).toBe(0);
+    // No message detail, no notifications / user-account-status call.
+    expect(paths(spy).filter((p) => p.startsWith('/pub/v3/messages/') || /useraccountstatus|notification/i.test(p))).toEqual([]);
+  });
+
+  it('ofw_status reports it with the inbox freshness, without any extra request', async () => {
+    seedUnread();
+    markFresh('inbox');
+    const { client, spy } = listOnlyClient();
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_status')!({})).content[0].text);
+    expect(parsed.unreadInboxCount).toBe(2);
+    expect(parsed.unreadInboxFreshness.staleness).toBe('fresh');
+    // Only the drafts inventory's own requests: folder ids + one drafts page.
+    expect(paths(spy).every((p) => p.startsWith('/pub/v1/messageFolders') || p.includes('folders=3'))).toBe(true);
+    expect(paths(spy).some((p) => /useraccountstatus|notification/i.test(p))).toBe(false);
+    expect(getMessage(41)!.fetchedBodyAt).toBeNull();
+    const keys = Object.keys(parsed);
+    expect(keys.indexOf('unreadInboxCount')).toBeLessThan(keys.indexOf('drafts'));
+  });
+
+  it('a stale inbox labels the status count as such', async () => {
+    seedUnread();
+    seedFolderIds();
+    const client = makeClient({});
+    setup(client);
+    upsertDraft({ id: 77, subject: 'd', body: 'b', recipients: [], replyToId: null, modifiedAt: '2026-07-27T18:00:00Z', listData: {} });
+    vi.mocked(client.request).mockResolvedValue({ subject: 'd', body: 'b', replyToId: null, recipients: [], folder: { id: 3, name: 'Drafts' } });
+    const parsed = JSON.parse((await handlers.get('ofw_status')!({ ids: [77] })).content[0].text);
+    expect(parsed.unreadInboxCount).toBe(2);
+    expect(parsed.unreadInboxFreshness.staleness).not.toBe('fresh');
+    expect(parsed.unreadInboxFreshness.warning).toEqual(expect.any(String));
+  });
+});
