@@ -956,7 +956,13 @@ export interface SyncAllResult {
   newMessagesTotal: number;
   /** True when `newMessages` holds only the newest NEW_MESSAGES_CAP of them. */
   newMessagesTruncated: boolean;
-  unreadInbox: UnreadHint[];
+  /**
+   * The inbox messages first cached by THIS call that were unread when it
+   * began (issue #476: renamed from `unreadInbox`, which read as "the unread
+   * inbox"). NOT the whole unread set: ofw_sync_messages' `pendingUnread`
+   * lists every still-unread inbox message, whichever sync cached it.
+   */
+  newUnreadInbox: UnreadHint[];
   /** True only when every requested folder completed within the budget. */
   done: boolean;
   /** Alias of `done`, named for callers reading the freshness contract. */
@@ -1006,10 +1012,11 @@ function newestFirst(a: NewMessageHint, b: NewMessageHint): number {
  * The sync note for unread inbox messages cached without bodies. Exported so
  * ofw_sync_messages can rewrite it after a confirmed open of some of them —
  * a note still counting messages the same call opened would contradict
- * `unreadInbox` in one payload.
+ * `newUnreadInbox` in one payload. It says NEW: it counts only what this call
+ * cached, and the whole unread set is `pendingUnread` (issue #476).
  */
 export function unreadInboxNote(count: number): string {
-  return `${count} unread inbox messages cached without bodies. Call ofw_get_message(id) to read them — this will mark them as read on OFW.`;
+  return `${count} NEW unread inbox message${count === 1 ? '' : 's'} cached by this sync without ${count === 1 ? 'its body' : 'bodies'} (newUnreadInbox). This is not every unread message: see pendingUnread. Call ofw_get_message(id) to read ${count === 1 ? 'it' : 'them'} — this will mark ${count === 1 ? 'it' : 'them'} as read on OFW.`;
 }
 
 const MARKED_READ_LEAD = 'MARKED READ on OurFamilyWizard by this sync:';
@@ -1031,7 +1038,7 @@ export function markedReadWarning(markedRead: MarkedReadHint[]): string {
 
 /**
  * Recompute everything in a sync result DERIVED from `markedRead` and
- * `unreadInbox` — `warning`, `markedReadCount`, and their two note lines —
+ * `newUnreadInbox` — `warning`, `markedReadCount`, and their two note lines —
  * from the arrays as they now stand. syncAll calls it once; ofw_sync_messages
  * calls it again after a confirmed open adds to them, so one payload never
  * carries two counts for the same thing. Other note lines keep their order.
@@ -1039,8 +1046,8 @@ export function markedReadWarning(markedRead: MarkedReadHint[]): string {
 export function refreshReadReporting(result: SyncAllResult): void {
   const markedRead = result.markedRead ?? [];
   const notes = (result.note === undefined ? [] : result.note.split('\n\n'))
-    .filter((n) => !n.startsWith(MARKED_READ_LEAD) && !/^\d+ unread inbox messages cached without bodies\./.test(n));
-  const bodiless = result.unreadInbox.filter((h) => !h.bodyFetched).length;
+    .filter((n) => !n.startsWith(MARKED_READ_LEAD) && !/^\d+ NEW unread inbox messages? cached by this sync without /.test(n));
+  const bodiless = result.newUnreadInbox.filter((h) => !h.bodyFetched).length;
   if (bodiless > 0) notes.push(unreadInboxNote(bodiless));
   if (markedRead.length > 0) notes.unshift(markedReadNote(markedRead));
   result.note = notes.length > 0 ? notes.join('\n\n') : undefined;
@@ -1086,7 +1093,7 @@ export async function syncAll(client: OFWClient, opts: SyncAllOptions, store: Ca
   budget.take();
   const ids = await resolveFolderIds(client, store);
   const synced: Partial<Record<FolderName, number>> = {};
-  let unreadInbox: UnreadHint[] = [];
+  let newUnreadInbox: UnreadHint[] = [];
   const newMessages: NewMessageHint[] = [];
   const markedRead: MarkedReadHint[] = [];
   let done = true;
@@ -1116,7 +1123,7 @@ export async function syncAll(client: OFWClient, opts: SyncAllOptions, store: Ca
         budget,
       }, store);
       record('inbox', r.verified, r.synced);
-      unreadInbox = r.unread;
+      newUnreadInbox = r.unread;
       newMessages.push(...r.newMessages);
       markedRead.push(...r.markedRead);
       if (!r.done) done = false;
@@ -1169,7 +1176,7 @@ export async function syncAll(client: OFWClient, opts: SyncAllOptions, store: Ca
     markedReadCount: 0,
     newMessagesTotal: newMessages.length,
     newMessagesTruncated: newMessages.length > NEW_MESSAGES_CAP,
-    unreadInbox,
+    newUnreadInbox,
     done,
     syncComplete: done,
     refreshed,

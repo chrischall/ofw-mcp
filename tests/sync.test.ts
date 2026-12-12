@@ -610,7 +610,7 @@ describe('syncAll', () => {
     const result = await syncAll(client, {}, store());
 
     expect(result.synced).toEqual({ inbox: 1, sent: 1, drafts: 1 });
-    expect(result.unreadInbox).toEqual([]);
+    expect(result.newUnreadInbox).toEqual([]);
   });
 
   it('returns unreadInbox when fetchUnreadBodies is false (default)', async () => {
@@ -624,7 +624,7 @@ describe('syncAll', () => {
 
     const result = await syncAll(client, {}, store());
 
-    expect(result.unreadInbox).toEqual([
+    expect(result.newUnreadInbox).toEqual([
       { id: 10, subject: 'Subject 10', from: 'Alice', sentAt: '2026-05-04T12:00:00Z', bodyFetched: false },
     ]);
     expect(result.note).toMatch(/unread inbox/);
@@ -1586,7 +1586,7 @@ describe('sync on a no-read day (OFW_READ_DAYS / OFW_NO_READ_DAYS)', () => {
     expect(getMessage(11)).toMatchObject({ subject: 'Subject 11', body: null, fetchedBodyAt: null });
     expect(getDraft(30)?.body).toBe('my draft');
     expect(result.markedReadCount).toBe(0);
-    expect(result.unreadInbox).toEqual([expect.objectContaining({ id: 11, bodyFetched: false })]);
+    expect(result.newUnreadInbox).toEqual([expect.objectContaining({ id: 11, bodyFetched: false })]);
     expect(result).not.toHaveProperty('bodiesWithheld');
     expect(result.note).toMatch(/no-read day.*fetchUnreadBodies was not honoured/);
     // Without the refused request there is nothing to say.
@@ -1830,7 +1830,7 @@ describe('sync never marks an inbox message read unless asked', () => {
     ]);
     expect(result.newMessagesTotal).toBe(1);
     expect(result.newMessagesTruncated).toBe(false);
-    expect(result.unreadInbox).toEqual([
+    expect(result.newUnreadInbox).toEqual([
       { id: NEW_ID, subject: 'Pickup time', from: 'Parent B', sentAt: '2026-05-04T12:00:00', bodyFetched: false },
     ]);
     expect(result.markedReadCount).toBe(0);
@@ -1846,7 +1846,7 @@ describe('sync never marks an inbox message read unless asked', () => {
 
     expect(detailPaths(spy)).toEqual([]);
     expect(result.newMessages[0]).toMatchObject({ id: NEW_ID, read: false, bodyFetched: false });
-    expect(result.unreadInbox.map((u) => u.id)).toEqual([NEW_ID]);
+    expect(result.newUnreadInbox.map((u) => u.id)).toEqual([NEW_ID]);
   });
 
   it('still fetches the body of a READ inbox item, and reports it new with read:true', async () => {
@@ -1861,7 +1861,7 @@ describe('sync never marks an inbox message read unless asked', () => {
     expect(detailPaths(spy)).toEqual([`/pub/v3/messages/${NEW_ID}`]);
     expect(getMessage(NEW_ID)?.body).toBe('hello');
     expect(result.newMessages[0]).toMatchObject({ id: NEW_ID, folder: 'inbox', read: true, bodyFetched: true });
-    expect(result.unreadInbox).toEqual([]);
+    expect(result.newUnreadInbox).toEqual([]);
     expect(result.markedReadCount).toBe(0);
     expect(result).not.toHaveProperty('markedRead');
   });
@@ -1875,7 +1875,7 @@ describe('sync never marks an inbox message read unless asked', () => {
     const result = await syncAll(client, { folders: ['inbox'], fetchUnreadBodies: true }, store());
 
     expect(detailPaths(spy)).toEqual([`/pub/v3/messages/${NEW_ID}`]);
-    expect(result.unreadInbox).toEqual([
+    expect(result.newUnreadInbox).toEqual([
       { id: NEW_ID, subject: 'Pickup time', from: 'Parent B', sentAt: '2026-05-04T12:00:00', bodyFetched: true },
     ]);
     expect(result.newMessages[0]).toMatchObject({ id: NEW_ID, read: false, bodyFetched: true });
@@ -2031,7 +2031,7 @@ describe('sync never marks an inbox message read unless asked', () => {
 
     expect(detailPaths(spy)).toEqual([]);
     expect(result.newMessages).toEqual([expect.objectContaining({ id: 100001, read: false, bodyFetched: false })]);
-    expect(result.unreadInbox.map((u) => u.id)).toEqual([100001]);
+    expect(result.newUnreadInbox.map((u) => u.id)).toEqual([100001]);
   });
 });
 

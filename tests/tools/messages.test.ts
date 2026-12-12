@@ -167,7 +167,7 @@ describe('ofw_sync_messages', () => {
     expect(parsed.newMessages).toEqual([
       { id: 100001, folder: 'inbox', from: 'Parent B', subject: 'Pickup time', sentAt: '2026-05-04T12:00:00-04:00', sentAtDisplay: 'Mon, May 4, 2026, 12:00 PM EDT', read: false, bodyFetched: false },
     ]);
-    expect(parsed.unreadInbox.map((u: { id: number; from: string }) => [u.id, u.from])).toEqual([[100001, 'Parent B']]);
+    expect(parsed.newUnreadInbox.map((u: { id: number; from: string }) => [u.id, u.from])).toEqual([[100001, 'Parent B']]);
     expect(parsed.markedReadCount).toBe(0);
     expect(parsed).not.toHaveProperty('markedRead');
     expect(parsed).not.toHaveProperty('warning');
@@ -190,7 +190,7 @@ describe('ofw_sync_messages', () => {
     expect(parsed.warning).toMatch(/co-parent can see/);
     expect(parsed.markedReadCount).toBe(1);
     expect(parsed.markedRead).toEqual([expect.objectContaining({ id: 100001, from: 'Parent B', reason: 'fetchUnreadBodies' })]);
-    expect(parsed.unreadInbox).toEqual([expect.objectContaining({ id: 100001, bodyFetched: true })]);
+    expect(parsed.newUnreadInbox).toEqual([expect.objectContaining({ id: 100001, bodyFetched: true })]);
     expect(parsed.newMessages).toEqual([expect.objectContaining({ id: 100001, read: false, bodyFetched: true })]);
   });
 
@@ -232,7 +232,7 @@ describe('ofw_sync_messages', () => {
     const parsed = JSON.parse(result.content[0].text);
 
     expect(parsed.synced).toEqual({ inbox: 1, sent: 0, drafts: 0 });
-    expect(parsed.unreadInbox).toHaveLength(1);
+    expect(parsed.newUnreadInbox).toHaveLength(1);
     expect(parsed.note).toMatch(/unread inbox/);
     // Unbounded by default (no OFW_SYNC_MAX_REQUESTS / maxRequests) → complete.
     expect(parsed.done).toBe(true);
@@ -303,7 +303,7 @@ describe('ofw_sync_messages — pendingUnread lists every still-unread inbox mes
       const parsed = JSON.parse(text);
       // Not new on this call, so the new-this-call fields are empty…
       expect(parsed.newMessages).toEqual([]);
-      expect(parsed.unreadInbox).toEqual([]);
+      expect(parsed.newUnreadInbox).toEqual([]);
       // …but the still-unread message is reported all the same.
       expect(parsed.pendingUnreadCount).toBe(1);
       expect(parsed.pendingUnreadTruncated).toBe(false);
@@ -392,6 +392,16 @@ describe('ofw_sync_messages — pendingUnread lists every still-unread inbox mes
     expect(parsed.note).toMatch(/UNREAD INBOX: 52 messages are still unread/);
   });
 
+  it('newUnreadInbox is new-this-call only; unreadInbox survives as a deprecated alias (#476)', async () => {
+    const { client } = serve([liveUnread]);
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.newUnreadInbox.map((u: { id: number }) => u.id)).toEqual([200001]);
+    expect(parsed.unreadInbox).toEqual(parsed.newUnreadInbox);
+    expect(parsed.note).toMatch(/^1 NEW unread inbox message cached by this sync without its body \(newUnreadInbox\)\. This is not every unread message: see pendingUnread\./);
+    expect(syncModule.unreadInboxNote(2)).toMatch(/^2 NEW unread inbox messages cached by this sync without bodies/);
+  });
+
   it('the description points at pendingUnread as the whole unread picture', () => {
     const server = new McpServer({ name: 'test', version: '0.0.0' });
     const configs = new Map<string, { description: string }>();
@@ -403,6 +413,8 @@ describe('ofw_sync_messages — pendingUnread lists every still-unread inbox mes
     const description = configs.get('ofw_sync_messages')!.description;
     expect(description).toMatch(/pendingUnread lists EVERY inbox message still unread/);
     expect(description).toMatch(/NOT the whole unread picture/);
+    expect(description).toMatch(/newUnreadInbox lists only the NEW inbox messages/);
+    expect(description).toMatch(/unreadInbox is a deprecated alias/);
   });
 });
 
@@ -3286,7 +3298,7 @@ describe('mark-read gate (issue #192)', () => {
     const client = new OFWClient();
     const spy = vi.spyOn(client, 'request');
     vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
-      synced: {}, unreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
+      synced: {}, newUnreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
     } as never);
     upsertMessage(unreadInbox(720));
     setup(client);
@@ -3302,7 +3314,7 @@ describe('mark-read gate (issue #192)', () => {
     process.env[KEY] = 'false';
     const client = new OFWClient();
     vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
-      synced: {}, unreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
+      synced: {}, newUnreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
     } as never);
     setup(client);
     const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
@@ -3509,7 +3521,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
   describe('ofw_sync_messages fetchUnreadBodies under confirmation', () => {
     const emptySync = () => vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
       synced: { inbox: 0 }, markedReadCount: 0, newMessagesTotal: 0, newMessagesTruncated: false,
-      unreadInbox: [], refreshed: ['inbox'], notRefreshed: [], done: true, syncComplete: true, newMessages: [],
+      newUnreadInbox: [], refreshed: ['inbox'], notRefreshed: [], done: true, syncComplete: true, newMessages: [],
     } as never);
 
     it('syncs WITHOUT stamping, then previews every unread message it would open — and opens none', async () => {
@@ -3596,7 +3608,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
       const fresh = { id: 930, folder: 'inbox', from: 'Alice', subject: 'Pickup Friday', sentAt: '2026-07-27T23:31:09', read: false, bodyFetched: false };
       vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
         synced: { inbox: 1 }, markedReadCount: 0, newMessagesTotal: 1, newMessagesTruncated: false,
-        unreadInbox: [hint], refreshed: ['inbox'], notRefreshed: [], done: true, syncComplete: true,
+        newUnreadInbox: [hint], refreshed: ['inbox'], notRefreshed: [], done: true, syncComplete: true,
         note: syncModule.unreadInboxNote(1), newMessages: [fresh],
       } as never);
       upsertMessage(unreadInbox(930));
@@ -3604,7 +3616,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
 
       const parsed = JSON.parse((await callConfirmed(handlers.get('ofw_sync_messages')!, { fetchUnreadBodies: true })).content[0].text);
       // (jsonResponse adds the sentAt offset + sentAtDisplay; the rest is as sent.)
-      expect(parsed.unreadInbox).toEqual([expect.objectContaining({ ...hint, sentAt: '2026-07-27T23:31:09-04:00', bodyFetched: true })]);
+      expect(parsed.newUnreadInbox).toEqual([expect.objectContaining({ ...hint, sentAt: '2026-07-27T23:31:09-04:00', bodyFetched: true })]);
       expect(parsed.newMessages).toEqual([expect.objectContaining({ ...fresh, sentAt: '2026-07-27T23:31:09-04:00', bodyFetched: true })]);
       expect(parsed.note).not.toContain('cached without bodies');
       expect(parsed.note).toBe(syncModule.markedReadNote(parsed.markedRead));
@@ -3618,7 +3630,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
       vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
         // 932 is a hint the cache does not hold, so it is not opened.
         synced: { inbox: 2 }, markedReadCount: 0, newMessagesTotal: 0, newMessagesTruncated: false,
-        unreadInbox: [hint(931), hint(932)], refreshed: ['inbox'], notRefreshed: [], done: false, syncComplete: false,
+        newUnreadInbox: [hint(931), hint(932)], refreshed: ['inbox'], notRefreshed: [], done: false, syncComplete: false,
         note: `${syncModule.unreadInboxNote(2)}\n\n${paused}`,
         newMessages: [931, 932].map((id) => ({ id, folder: 'inbox', from: 'Alice', subject: 'S', sentAt: '2026-07-27T23:31:09', read: false, bodyFetched: false })),
       } as never);
@@ -3626,7 +3638,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
       setup(client);
 
       const parsed = JSON.parse((await callConfirmed(handlers.get('ofw_sync_messages')!, { fetchUnreadBodies: true })).content[0].text);
-      expect(parsed.unreadInbox.map((h: { id: number; bodyFetched: boolean }) => [h.id, h.bodyFetched])).toEqual([[931, true], [932, false]]);
+      expect(parsed.newUnreadInbox.map((h: { id: number; bodyFetched: boolean }) => [h.id, h.bodyFetched])).toEqual([[931, true], [932, false]]);
       expect(parsed.newMessages.map((m: { id: number; bodyFetched: boolean }) => [m.id, m.bodyFetched])).toEqual([[931, true], [932, false]]);
       expect(parsed.note).toBe(`${syncModule.markedReadNote(parsed.markedRead)}\n\n${paused}\n\n${syncModule.unreadInboxNote(1)}`);
     });
@@ -3756,7 +3768,7 @@ describe('mark-read confirmation (OFW_CONFIRM_MARK_READ)', () => {
     const client = new OFWClient();
     const spy = vi.spyOn(client, 'request').mockResolvedValue({ systemFolders: [] });
     const syncSpy = vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
-      synced: {}, refreshed: [], notRefreshed: [], syncComplete: true, unreadInbox: [], done: true, newMessages: [],
+      synced: {}, refreshed: [], notRefreshed: [], syncComplete: true, newUnreadInbox: [], done: true, newMessages: [],
     } as never);
     setup(client);
 
@@ -7846,7 +7858,7 @@ describe('overrideNoReadDay', () => {
   const read = (id: number) => sampleMessageRow({ id, folder: 'inbox', subject: `Subject ${id}`, body: 'secret body' });
   const detail = (id: number) => ({ id, subject: `Subject ${id}`, body: 'live body', date: { dateTime: '2026-11-09T09:00:00' } });
   const emptySync = {
-    synced: {}, unreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true, markedReadCount: 0, newMessages: [],
+    synced: {}, newUnreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true, markedReadCount: 0, newMessages: [],
   };
 
   it('ofw_get_message on an already-read message needs no override: nothing is flagged or audited', async () => {
@@ -8409,7 +8421,7 @@ describe('no-read days (OFW_READ_DAYS / OFW_NO_READ_DAYS)', () => {
   it('ofw_sync_messages reports that a no-read day refused fetchUnreadBodies', async () => {
     const client = new OFWClient();
     vi.spyOn(syncModule, 'syncAll').mockResolvedValue({
-      synced: {}, unreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
+      synced: {}, newUnreadInbox: [], refreshed: [], notRefreshed: [], done: true, syncComplete: true,
     } as never);
     setup(client);
     const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({ fetchUnreadBodies: true })).content[0].text);

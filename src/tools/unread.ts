@@ -66,5 +66,5 @@ export async function pendingUnreadReport(cache: CacheStore): Promise<PendingUnr
 
 /** The sync note line naming how many inbox messages are still unread. */
 export function pendingUnreadNote(count: number): string {
-  return `UNREAD INBOX: ${count} message${count === 1 ? ' is' : 's are'} still unread on OurFamilyWizard (pendingUnread lists ${count === 1 ? 'it' : 'them'}, however long ago ${count === 1 ? 'it was' : 'they were'} first synced). unreadInbox lists only those first cached by THIS call. Reading one with ofw_get_message(id) marks it read.`;
+  return `UNREAD INBOX: ${count} message${count === 1 ? ' is' : 's are'} still unread on OurFamilyWizard (pendingUnread lists ${count === 1 ? 'it' : 'them'}, however long ago ${count === 1 ? 'it was' : 'they were'} first synced). newUnreadInbox lists only those first cached by THIS call. Reading one with ofw_get_message(id) marks it read.`;
 }
