@@ -26,6 +26,11 @@ export async function listUnreadInboxRows(cache: CacheStore): Promise<MessageRow
   return unopened.filter((row) => !deriveRead(row));
 }
 
+/** Ids of every cached unread inbox message (see {@link listUnreadInboxRows}). */
+export async function unreadInboxIds(cache: CacheStore): Promise<number[]> {
+  return (await listUnreadInboxRows(cache)).map((row) => row.id);
+}
+
 /** The most entries one sync response lists in `pendingUnread`. */
 export const PENDING_UNREAD_CAP = 50;
 

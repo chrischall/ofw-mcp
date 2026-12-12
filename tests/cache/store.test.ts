@@ -85,6 +85,14 @@ describe('OFWCache (:memory:) messages', () => {
     expect([...first, ...second].map((m) => m.id)).toEqual([10, 11, 12]);
   });
 
+  it('idIn / idNotIn filter by id set; an empty idIn matches nothing, an empty idNotIn excludes nothing (#477)', async () => {
+    for (const id of [1, 2, 3]) await store.upsertMessage(sampleRow({ id, folder: 'inbox' }));
+    expect(await store.countMessages({ idIn: [1, 3] })).toBe(2);
+    expect(await store.countMessages({ idIn: [] })).toBe(0);
+    expect((await store.listMessages({ page: 1, size: 50, idNotIn: [2] })).map((m) => m.id).sort()).toEqual([1, 3]);
+    expect(await store.countMessages({ idNotIn: [] })).toBe(3);
+  });
+
   it('countMessages counts matching rows', async () => {
     await store.upsertMessage(sampleRow({ id: 1, folder: 'inbox' }));
     await store.upsertMessage(sampleRow({ id: 2, folder: 'sent' }));

@@ -52,7 +52,7 @@ import { displayTimeZone, formatInstant, normalizeTimestampsInValue, nowNaiveWal
 import { READ_OVERRIDE_NOTE, UNREAD_ON_NO_READ_DAY, auditReadOverride, readingBlockedToday } from '../read-days.js';
 import type { ReadingBlocked } from '../read-days.js';
 import { BODY_FORMAT_DESCRIPTION, prepareBody } from './plain-text.js';
-import { pendingUnreadNote, pendingUnreadReport, PENDING_UNREAD_CAP } from './unread.js';
+import { pendingUnreadNote, pendingUnreadReport, PENDING_UNREAD_CAP, unreadInboxIds } from './unread.js';
 
 /** Why a draft has no draftKey — said instead of a bare null. */
 export const DRAFT_KEY_NULL_REASON =
@@ -614,6 +614,7 @@ export function registerMessageTools(
       since: z.string().describe('ISO date or datetime — only messages with sent_at >= since (inclusive). A value with an offset or Z is compared as that instant; a naive value is read as the account\'s local time (DISPLAY_TZ)').optional(),
       until: z.string().describe('ISO date or datetime — only messages with sent_at < until (exclusive). A value with an offset or Z is compared as that instant; a naive value is read as the account\'s local time (DISPLAY_TZ)').optional(),
       q: z.string().describe('Substring match on subject AND body (case-insensitive). Use to find messages on a specific topic.').optional(),
+      unread: z.boolean().describe('Filter INBOX messages by read state, from the cache (no request, nothing marked read). unread:true returns every inbox message still unread, however old — the way to find them without listing a date range; unread:false returns inbox messages already read. Either value implies folderId "inbox" (sent messages carry no read state of yours; ofw_get_unread_sent covers those) and is refused with folderId "sent" or a live folder. Combines with since/until/q; total, complete and nextPage count the filtered set.').optional(),
       sort: z.enum(['newest', 'oldest']).describe('Result order: "newest" (default, newest first) or "oldest" (oldest first). This decides which end a truncated page keeps — with "newest" page 1 of a wide date range holds its most RECENT slice, with "oldest" its earliest. Use "oldest" to start at the old end of a range instead of paging to it.').optional(),
       autoRefresh: z.boolean().describe(AUTO_REFRESH_DESC).optional(),
       overrideNoReadDay: overrideNoReadDayParam,
@@ -640,12 +641,12 @@ export function registerMessageTools(
       // The cache filters run in SQL over cached rows; OFW's list endpoint has
       // no equivalent, so a filter here would be silently ignored — and an
       // unfiltered page read as a filtered one is a wrong answer, not a slow one.
-      const unsupported = (['since', 'until', 'q'] as const).filter((k) => args[k] !== undefined);
+      const unsupported = (['since', 'until', 'q', 'unread'] as const).filter((k) => args[k] !== undefined);
       if (unsupported.length > 0) {
         return jsonErrorResponse({
           result: 'UNSUPPORTED_FILTER',
           reason: `${unsupported.join(', ')} ${unsupported.length === 1 ? 'is' : 'are'} not supported for the "${liveFolder.name ?? liveFolder.id}" folder: it is read live from OurFamilyWizard, not from the cache, and OurFamilyWizard's folder listing cannot filter.`,
-          remedy: 'Re-call without since/until/q and page through the folder (newest first, or sort:"oldest").',
+          remedy: 'Re-call without since/until/q/unread and page through the folder (newest first, or sort:"oldest").',
           complete: false,
           note: 'No messages were looked up.',
         });
@@ -743,6 +744,23 @@ export function registerMessageTools(
       }
     }
 
+    // `unread` is an INBOX read state (issue #477). A sent message's `read`
+    // means a recipient viewed it — a different question, with its own tool —
+    // so the filter implies the inbox and refuses the sent folder rather than
+    // answering it with a different meaning.
+    if (args.unread !== undefined) {
+      if (folder === 'sent') {
+        return jsonErrorResponse({
+          result: 'INVALID_FILTER',
+          reason: 'unread filters INBOX messages by your read state; sent messages carry no read state of yours.',
+          remedy: 'Re-call with folderId "inbox" (or omit folderId), or use ofw_get_unread_sent for sent messages the recipient has not opened.',
+          complete: false,
+          note: 'No messages were looked up. This says NOTHING about what is in the cache.',
+        });
+      }
+      folder = 'inbox';
+    }
+
     // sent_at is stored as OFW's naive local wall clock, so the bounds are
     // compared as strings. Convert an offset/Z bound to that same form first —
     // a raw compare shifts the boundary by the UTC offset, which can move a
@@ -774,7 +792,7 @@ export function registerMessageTools(
     const noReadDay = readingBlockedToday();
     const overriding = noReadDay !== null && args.overrideNoReadDay === true;
     const blocked = overriding ? null : noReadDay;
-    const filter = { folder, since: bounds.since, until: bounds.until, q: args.q, qBodyReadOnly: blocked !== null };
+    const baseFilter = { folder, since: bounds.since, until: bounds.until, q: args.q, qBodyReadOnly: blocked !== null };
 
     const { value, refreshed, unverifiedEmpty } = await guardedCacheRead({
       client,
@@ -783,6 +801,15 @@ export function registerMessageTools(
       autoRefresh: args.autoRefresh ?? getAutoRefreshStaleReads(),
       isEmpty: (v) => v.total === 0,
       read: async () => {
+        // Read state is decided by deriveRead, whose signals (a recipient
+        // view time, the list's `read` flag) SQL cannot all express, so the
+        // cached unread ids are worked out first and the filter applied as an
+        // id set — before LIMIT/OFFSET, so total and nextPage stay honest.
+        // Inside read(), so an autoRefresh re-read sees the refreshed set.
+        const unreadIds = args.unread === undefined ? undefined : await unreadInboxIds(cache);
+        const filter = unreadIds === undefined
+          ? baseFilter
+          : { ...baseFilter, ...(args.unread ? { idIn: unreadIds } : { idNotIn: unreadIds }) };
         const total = await cache.countMessages(filter);
         // Reconcile each row's read state at read time: the cached list flags
         // can be stale (a message read after it was first scraped), so `read`
@@ -803,7 +830,7 @@ export function registerMessageTools(
         freshness: value.freshness,
         refreshed,
         remedy: `Call ofw_sync_messages(folders:${JSON.stringify(folders)}) and retry, or re-call this tool with autoRefresh:true. ofw_check_freshness is the cheap live alternative when you only need to confirm a specific message.`,
-        extra: { page, size, filters: { folderId: folderArg, since: args.since, until: args.until, q: args.q } },
+        extra: { page, size, filters: { folderId: folderArg, since: args.since, until: args.until, q: args.q, unread: args.unread } },
       });
     }
 
@@ -870,7 +897,9 @@ export function registerMessageTools(
     // then narrowed by deriveRead, so a message read on the web app but never
     // fetched here is not reported as one the day hid.
     let bodySearchSkipped = 0;
-    if (blocked !== null && args.q !== undefined && args.q.length > 0 && folder !== 'sent') {
+    // unread:false leaves every unread inbox message out of the result, so
+    // none of them is a match the day kept from being searched.
+    if (blocked !== null && args.q !== undefined && args.q.length > 0 && folder !== 'sent' && args.unread !== false) {
       const unopened = await cache.listMessages({
         folder: 'inbox', since: bounds.since, until: bounds.until, unopenedInboxOnly: true, page: 1, size: 100_000,
       });

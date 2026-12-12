@@ -141,6 +141,13 @@ export interface ListMessagesOptions {
   // Only inbox rows we have never opened (fetched_body_at null) — the rows
   // whose body `qBodyReadOnly` leaves unsearched. Used to count them.
   unopenedInboxOnly?: boolean;
+  // Only rows whose id is in this set (an empty set matches nothing), or
+  // only rows whose id is NOT in it. ofw_list_messages' `unread` filter
+  // (issue #477) passes the cached unread inbox ids here, so read state —
+  // which `deriveRead` decides from signals SQL cannot all express — still
+  // filters in SQL, ahead of LIMIT/OFFSET, and `total` stays honest.
+  idIn?: number[];
+  idNotIn?: number[];
 }
 
 export type MessageFilter = Omit<ListMessagesOptions, 'page' | 'size' | 'sort'>;
@@ -408,6 +415,18 @@ function buildMessageFilter(opts: MessageFilter): { where: string; params: SqlPa
   }
   if (opts.unopenedInboxOnly) {
     wheres.push("folder = 'inbox' AND fetched_body_at IS NULL");
+  }
+  if (opts.idIn !== undefined) {
+    if (opts.idIn.length === 0) {
+      wheres.push('0');
+    } else {
+      wheres.push(`id IN (${opts.idIn.map(() => '?').join(', ')})`);
+      params.push(...opts.idIn);
+    }
+  }
+  if (opts.idNotIn !== undefined && opts.idNotIn.length > 0) {
+    wheres.push(`id NOT IN (${opts.idNotIn.map(() => '?').join(', ')})`);
+    params.push(...opts.idNotIn);
   }
   if (opts.q !== undefined && opts.q.length > 0) {
     const pattern = `%${opts.q}%`;

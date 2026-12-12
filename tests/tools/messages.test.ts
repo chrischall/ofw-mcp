@@ -590,6 +590,15 @@ describe('ofw_list_messages (cache-backed)', () => {
     expect(client.request).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses unread on a live folder too (#477)', async () => {
+    const client = folderClient();
+    setup(client);
+    const result = await handlers.get('ofw_list_messages')!({ folderId: '201', unread: true });
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.result).toBe('UNSUPPORTED_FILTER');
+    expect(parsed.reason).toMatch(/^unread is not supported/);
+  });
+
   it('names an unnamed folder by id and a single filter in the singular', async () => {
     setup(folderClient());
     const parsed = JSON.parse((await handlers.get('ofw_list_messages')!({ folderId: '202', until: '2026-01-01' })).content[0].text);
@@ -8810,5 +8819,109 @@ describe('ofw_get_message for messages seen in a live folder listing', () => {
     const parsed = JSON.parse((await handlers.get('ofw_get_message')!({ messageId: '6010' })).content[0].text);
     expect(parsed.folder).toBe('inbox');
     expect(getMessage(6010)?.folder).toBe('inbox');
+  });
+});
+
+describe('ofw_list_messages unread filter (#477)', () => {
+  const seed = (): void => {
+    // Unread inbox: never opened, list says unread, no recorded view.
+    upsertMessage(sampleMessageRow({ id: 1, folder: 'inbox', subject: 'Old unread', sentAt: '2025-01-02T09:00:00', body: null, fetchedBodyAt: null, recipients: [], listData: { read: false, preview: 'secret preview' } }));
+    upsertMessage(sampleMessageRow({ id: 2, folder: 'inbox', subject: 'New unread', sentAt: '2026-12-10T16:28:00', body: null, fetchedBodyAt: null, recipients: [], listData: { read: false } }));
+    // Read inbox: opened here; read on the web (list flag); viewed (recipient time).
+    upsertMessage(sampleMessageRow({ id: 3, folder: 'inbox', subject: 'Opened', sentAt: '2026-12-01T09:00:00', body: 'b', fetchedBodyAt: '2026-12-01T10:00:00Z' }));
+    upsertMessage(sampleMessageRow({ id: 4, folder: 'inbox', subject: 'Read on web', sentAt: '2026-12-02T09:00:00', body: null, fetchedBodyAt: null, listData: { read: true } }));
+    upsertMessage(sampleMessageRow({ id: 5, folder: 'inbox', subject: 'Viewed', sentAt: '2026-12-03T09:00:00', body: null, fetchedBodyAt: null, recipients: [{ userId: 1, name: 'Me', viewedAt: '2026-12-03T10:00:00' }], listData: { read: false } }));
+    // Sent: never part of either result.
+    upsertMessage(sampleMessageRow({ id: 6, folder: 'sent', subject: 'Mine', sentAt: '2026-12-04T09:00:00', body: 'b', recipients: [{ userId: 9, name: 'B', viewedAt: null }] }));
+  };
+  const call = async (args: Record<string, unknown>) => {
+    const client = makeClient({});
+    setup(client);
+    const result = await handlers.get('ofw_list_messages')!(args);
+    return { client, result, parsed: JSON.parse(result.content[0].text) };
+  };
+
+  it('unread:true returns every unread inbox message regardless of age, with an honest total — no request', async () => {
+    seed();
+    markFresh('inbox');
+    const { client, parsed } = await call({ unread: true });
+    expect(client.request).not.toHaveBeenCalled();
+    expect(parsed.messages.map((m: { id: number }) => m.id)).toEqual([2, 1]);
+    expect(parsed.messages.every((m: { read: boolean; folder: string }) => m.read === false && m.folder === 'inbox')).toBe(true);
+    expect(parsed.total).toBe(2);
+    expect(parsed.returned).toBe(2);
+    expect(parsed.complete).toBe(true);
+    // Nothing was opened or marked read.
+    expect(getMessage(1)!.fetchedBodyAt).toBeNull();
+    expect(getMessage(2)!.body).toBeNull();
+  });
+
+  it('unread:false returns the read inbox messages only', async () => {
+    seed();
+    markFresh('inbox');
+    const { parsed } = await call({ unread: false });
+    expect(parsed.messages.map((m: { id: number }) => m.id)).toEqual([5, 4, 3]);
+    expect(parsed.total).toBe(3);
+  });
+
+  it('pages the FILTERED set: total and nextPage count unread rows only', async () => {
+    seed();
+    markFresh('inbox');
+    const { parsed } = await call({ unread: true, size: 1 });
+    expect(parsed.total).toBe(2);
+    expect(parsed.hasMore).toBe(true);
+    expect(parsed.nextPage).toBe(2);
+    expect(parsed.messages.map((m: { id: number }) => m.id)).toEqual([2]);
+  });
+
+  it('combines with since/until/q', async () => {
+    seed();
+    markFresh('inbox');
+    const { parsed } = await call({ unread: true, since: '2026-01-01' });
+    expect(parsed.messages.map((m: { id: number }) => m.id)).toEqual([2]);
+    const byQ = (await call({ unread: true, q: 'Old' })).parsed;
+    expect(byQ.messages.map((m: { id: number }) => m.id)).toEqual([1]);
+  });
+
+  it('an empty unread result from a non-fresh cache refuses as UNVERIFIED_EMPTY', async () => {
+    upsertMessage(sampleMessageRow({ id: 3, folder: 'inbox', body: 'b', fetchedBodyAt: '2026-12-01T10:00:00Z' }));
+    const { result, parsed } = await call({ unread: true });
+    expect(result.isError).toBe(true);
+    expect(parsed.result).toBe('UNVERIFIED_EMPTY');
+    expect(parsed.filters.unread).toBe(true);
+  });
+
+  it('an empty unread result from a fresh cache is a verified "none"', async () => {
+    upsertMessage(sampleMessageRow({ id: 3, folder: 'inbox', body: 'b', fetchedBodyAt: '2026-12-01T10:00:00Z' }));
+    markFresh('inbox');
+    const { parsed } = await call({ unread: true });
+    expect(parsed.total).toBe(0);
+    expect(parsed.messages).toEqual([]);
+    expect(parsed.complete).toBe(true);
+  });
+
+  it('is refused with folderId "sent" — it is an inbox read state', async () => {
+    seed();
+    const { client, result, parsed } = await call({ unread: true, folderId: 'sent' });
+    expect(result.isError).toBe(true);
+    expect(parsed.result).toBe('INVALID_FILTER');
+    expect(parsed).not.toHaveProperty('messages');
+    expect(client.request).not.toHaveBeenCalled();
+  });
+
+  it('on a no-read day the unread rows still come back with the body withheld', async () => {
+    vi.stubEnv('OFW_NO_READ_DAYS', 'mon,tue,wed,thu,fri,sat,sun');
+    try {
+      seed();
+      markFresh('inbox');
+      const { result, parsed } = await call({ unread: true, view: 'full' });
+      expect(parsed.messages.map((m: { id: number; body: unknown; bodyWithheld: boolean }) => [m.id, m.body, m.bodyWithheld])).toEqual([[2, null, true], [1, null, true]]);
+      expect(result.content[0].text).not.toContain('secret preview');
+      // unread:false holds no unread rows, so q skipped no unread bodies.
+      const readOnly = (await call({ unread: false, q: 'e' })).parsed;
+      expect(readOnly).not.toHaveProperty('bodySearchSkipped');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
