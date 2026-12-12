@@ -236,7 +236,7 @@ describe('OFWCache (:memory:) sync_state and meta', () => {
   });
 
   it('stamps schema_version into meta on open', async () => {
-    expect(await store.getMeta('schema_version')).toBe('3');
+    expect(await store.getMeta('schema_version')).toBe('4');
   });
 });
 

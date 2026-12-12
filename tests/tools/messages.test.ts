@@ -310,6 +310,8 @@ describe('ofw_sync_messages — pendingUnread lists every still-unread inbox mes
       expect(parsed.pendingUnread).toEqual([{
         id: 200001, from: 'Parent B', subject: 'Re: Response Requested',
         sentAt: '2026-12-10T16:28:00-05:00', sentAtDisplay: 'Thu, Dec 10, 2026, 4:28 PM EST',
+        unreadFor: expect.stringMatching(/^\d+(m|h|d \d+h)$/),
+        firstSeenByServerAt: expect.any(String), firstSeenByServerAtDisplay: expect.any(String),
       }]);
       expect(parsed.note).toMatch(/UNREAD INBOX: 1 message is still unread/);
       // Nothing opened, nothing marked read.
@@ -330,7 +332,9 @@ describe('ofw_sync_messages — pendingUnread lists every still-unread inbox mes
     setup(client);
     const text = (await handlers.get('ofw_sync_messages')!({})).content[0].text as string;
     const parsed = JSON.parse(text);
-    expect(Object.keys(parsed.pendingUnread[0]).sort()).toEqual(['from', 'id', 'sentAt', 'sentAtDisplay', 'subject']);
+    expect(Object.keys(parsed.pendingUnread[0]).sort()).toEqual([
+      'firstSeenByServerAt', 'firstSeenByServerAtDisplay', 'from', 'id', 'sentAt', 'sentAtDisplay', 'subject', 'unreadFor',
+    ]);
     expect(text).not.toContain('first lines of the body');
   });
 
@@ -8989,5 +8993,45 @@ describe('side-effect-free unreadInboxCount (#478)', () => {
     expect(parsed.unreadInboxCount).toBe(2);
     expect(parsed.unreadInboxFreshness.staleness).not.toBe('fresh');
     expect(parsed.unreadInboxFreshness.warning).toEqual(expect.any(String));
+  });
+});
+
+describe('unread age on sync and list (#479)', () => {
+  const folders = {
+    systemFolders: [
+      { id: '111', folderType: 'INBOX' },
+      { id: '222', folderType: 'SENT_MESSAGES' },
+      { id: '333', folderType: 'DRAFTS' },
+    ],
+  };
+  const quietClient = () => {
+    const client = new OFWClient();
+    vi.spyOn(client, 'request').mockImplementation(async (_m: string, path: string) =>
+      (path.startsWith('/pub/v1/messageFolders') ? folders : { data: [] }));
+    return client;
+  };
+
+  it('the sync note calls out the oldest unread message once it is past the threshold', async () => {
+    upsertMessage(sampleMessageRow({
+      id: 51, folder: 'inbox', subject: 'Re: Response Requested', fromUser: '', sentAt: '2025-12-10T16:28:00',
+      body: null, fetchedBodyAt: null, recipients: [], listData: { read: false, author: { name: 'Parent B' } },
+    }));
+    setup(quietClient());
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.note).toMatch(/OLDEST UNREAD: "Re: Response Requested" from Parent B, sent \d+d \d+h ago \(Wed, Dec 10, 2025, 4:28 PM EST\)/);
+    expect(parsed.pendingUnread[0].unreadFor).toMatch(/^\d+d \d+h$/);
+    expect(parsed.markedReadCount).toBe(0);
+  });
+
+  it('ofw_list_messages({unread:true}) carries unreadFor and firstSeenByServerAt on each row', async () => {
+    upsertMessage(sampleMessageRow({ id: 52, folder: 'inbox', sentAt: '2025-12-10T16:28:00', body: null, fetchedBodyAt: null, recipients: [], listData: { read: false } }));
+    markFresh('inbox');
+    setup(makeClient({}));
+    const parsed = JSON.parse((await handlers.get('ofw_list_messages')!({ unread: true })).content[0].text);
+    expect(parsed.messages[0]).toMatchObject({ id: 52, unreadFor: expect.stringMatching(/^\d+d \d+h$/), firstSeenByServerAt: expect.any(String) });
+    expect(parsed.messages[0].firstSeenByServerAtDisplay).toEqual(expect.any(String));
+    // Without the filter the rows are unchanged.
+    const plain = JSON.parse((await handlers.get('ofw_list_messages')!({})).content[0].text);
+    expect(plain.messages[0]).not.toHaveProperty('unreadFor');
   });
 });

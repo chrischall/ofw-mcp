@@ -206,6 +206,12 @@ export interface CacheStore {
   listAttachmentsForMessage(messageId: number): Promise<AttachmentRow[]>;
   upsertAttachmentForMessage(input: UpsertAttachmentInput): Promise<void>;
   markAttachmentDownloaded(fileId: number, path: string): Promise<void>;
+  /**
+   * When each message row was FIRST cached (issue #479), present rows only,
+   * one query. `firstCachedAt` is null for a row cached before schema v4
+   * recorded it — never a guess. Empty ids → [].
+   */
+  getFirstCachedAt(ids: number[]): Promise<Array<{ id: number; firstCachedAt: string | null }>>;
 }
 
 // ── DB row shapes ──
@@ -391,10 +397,15 @@ export const SCHEMA_STATEMENTS = [
 export const MIGRATIONS = [
   // Resumable deep-sync cursor. Absent/NULL → SyncState.resumePage null.
   'ALTER TABLE sync_state ADD COLUMN resume_page INTEGER',
+  // v4: when a message row was first cached (issue #479). Set on INSERT only,
+  // never on update, so a re-sync cannot move it. Rows cached before this
+  // column existed keep NULL: their first-cache time is unknown, and a
+  // backfilled guess (last_seen_at, or now) would read as a fact.
+  'ALTER TABLE messages ADD COLUMN first_cached_at TEXT',
 ];
 
 /** The schema version stamped into the `meta` table on open. */
-export const SCHEMA_VERSION = '3';
+export const SCHEMA_VERSION = '4';
 
 // Build the WHERE clause + bound params for message queries. listMessages and
 // countMessages share this so the filter semantics can't drift.
@@ -468,11 +479,13 @@ export class OFWCacheCore {
   }
 
   upsertMessage(row: MessageRow): void {
+    const now = new Date().toISOString();
     this.db.run(
       `INSERT INTO messages (
          id, folder, subject, from_user, sent_at, recipients_json,
-         body, fetched_body_at, reply_to_id, chain_root_id, list_data_json, last_seen_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         body, fetched_body_at, reply_to_id, chain_root_id, list_data_json, last_seen_at,
+         first_cached_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          folder=excluded.folder,
          subject=excluded.subject,
@@ -497,9 +510,21 @@ export class OFWCacheCore {
         nullish(row.replyToId),
         nullish(row.chainRootId),
         JSON.stringify(row.listData ?? null),
-        new Date().toISOString(),
+        now,
+        // first_cached_at: written by the INSERT only — the ON CONFLICT update
+        // above deliberately leaves it out.
+        now,
       ],
     );
+  }
+
+  getFirstCachedAt(ids: number[]): Array<{ id: number; firstCachedAt: string | null }> {
+    if (ids.length === 0) return [];
+    const rows = this.db.all(
+      `SELECT id, first_cached_at FROM messages WHERE id IN (${ids.map(() => '?').join(', ')})`,
+      ids,
+    ) as Array<{ id: number; first_cached_at: string | null }>;
+    return rows.map((r) => ({ id: r.id, firstCachedAt: r.first_cached_at }));
   }
 
   /**
@@ -907,5 +932,8 @@ export class LocalCacheStore implements CacheStore {
   }
   async markAttachmentDownloaded(fileId: number, path: string): Promise<void> {
     this.core.markAttachmentDownloaded(fileId, path);
+  }
+  async getFirstCachedAt(ids: number[]): Promise<Array<{ id: number; firstCachedAt: string | null }>> {
+    return this.core.getFirstCachedAt(ids);
   }
 }
