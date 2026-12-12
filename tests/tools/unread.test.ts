@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { OFWCache } from '../../src/cache/node.js';
 import {
-  formatAge, oldestUnreadNote, OLDEST_UNREAD_THRESHOLD_HOURS, pendingUnreadReport, unreadAgeFields, unreadForOf,
+  formatAge, oldestUnreadNote, OLDEST_UNREAD_THRESHOLD_HOURS, pendingUnreadReport, summarizeUnreadSent, unreadAgeFields, unreadByOf, unreadForOf,
+  unreadSentNote, unreadSentSummary,
 } from '../../src/tools/unread.js';
 import { sampleMessageRow } from '../_fixtures.js';
 
@@ -79,5 +80,38 @@ describe('unreadAgeFields / pendingUnreadReport', () => {
     const report = await pendingUnreadReport(cache, NOW);
     expect(report.pendingUnreadCount).toBe(1);
     expect(report).not.toHaveProperty('oldestUnreadNote');
+  });
+});
+
+describe('unread sent (#482)', () => {
+  const sent = (id: number, recipients: Array<{ name: string; viewedAt: string | null }>) => sampleMessageRow({
+    id, folder: 'sent', recipients: recipients.map((r) => ({ userId: 2, ...r })),
+  });
+
+  it('unreadByOf lists the recipients with no view time', () => {
+    expect(unreadByOf(sent(1, [{ name: 'A', viewedAt: null }, { name: 'B', viewedAt: '2026-12-01T00:00:00' }]))).toEqual(['A']);
+    expect(unreadByOf(sent(1, []))).toEqual([]);
+  });
+
+  it('summarizeUnreadSent counts a message once per recipient, largest first, ties by name', () => {
+    const summary = summarizeUnreadSent([
+      sent(1, [{ name: 'B', viewedAt: null }, { name: 'B', viewedAt: null }]),
+      sent(2, [{ name: 'A', viewedAt: null }]),
+      sent(3, [{ name: 'C', viewedAt: null }, { name: 'A', viewedAt: null }]),
+      sent(4, [{ name: 'A', viewedAt: '2026-12-01T00:00:00' }]),
+    ]);
+    expect(summary.unreadSentCount).toBe(3);
+    expect(Object.entries(summary.unreadSentByRecipient)).toEqual([['A', 2], ['B', 1], ['C', 1]]);
+  });
+
+  it('unreadSentSummary reads every cached sent message and nothing else', async () => {
+    for (let i = 1; i <= 60; i++) cache.core.upsertMessage(sent(i, [{ name: 'Co-parent', viewedAt: null }]));
+    cache.core.upsertMessage(unread(100, '2026-12-12T09:00:00'));
+    expect(await unreadSentSummary(cache)).toEqual({ unreadSentCount: 60, unreadSentByRecipient: { 'Co-parent': 60 } });
+  });
+
+  it('unreadSentNote is singular for one message', () => {
+    expect(unreadSentNote({ unreadSentCount: 1, unreadSentByRecipient: { 'Co-parent': 1 } }))
+      .toMatch(/^UNREAD SENT: 1 sent message has not been opened by at least one recipient \(by recipient: Co-parent 1\)\./);
   });
 });

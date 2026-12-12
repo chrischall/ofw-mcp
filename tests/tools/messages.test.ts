@@ -9035,3 +9035,132 @@ describe('unread age on sync and list (#479)', () => {
     expect(plain.messages[0]).not.toHaveProperty('unreadFor');
   });
 });
+
+describe('unread-sent counts on sync, status and ofw_get_unread_sent (#482)', () => {
+  const folders = {
+    systemFolders: [
+      { id: '1', folderType: 'INBOX' },
+      { id: '2', folderType: 'SENT_MESSAGES' },
+      { id: '3', folderType: 'DRAFTS' },
+    ],
+  };
+  const listOnlyClient = () => {
+    const client = new OFWClient();
+    const spy = vi.spyOn(client, 'request').mockImplementation(async (_m: string, path: string) =>
+      (path.startsWith('/pub/v1/messageFolders') ? folders : { data: [] }));
+    return { client, spy };
+  };
+  const paths = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([, p]) => String(p));
+  // 3 unread by the co-parent (one also by a child), 1 by the PC on an old
+  // thread, 2 read by everyone.
+  const seedSent = (): void => {
+    const sent = (id: number, recipients: Array<{ name: string; viewedAt: string | null }>) => upsertMessage(sampleMessageRow({
+      id, folder: 'sent', subject: `S${id}`, sentAt: `2026-12-0${id}T10:00:00`, fetchedBodyAt: '2026-12-01T10:00:00Z',
+      recipients: recipients.map((r, i) => ({ userId: i + 2, ...r })),
+    }));
+    sent(1, [{ name: 'Co-parent', viewedAt: null }]);
+    sent(2, [{ name: 'Co-parent', viewedAt: null }, { name: 'Child', viewedAt: null }]);
+    sent(3, [{ name: 'Co-parent', viewedAt: null }, { name: 'Child', viewedAt: '2026-12-03T11:00:00' }]);
+    sent(4, [{ name: 'PC', viewedAt: null }]);
+    sent(5, [{ name: 'Co-parent', viewedAt: '2026-12-05T11:00:00' }]);
+    sent(6, [{ name: 'Co-parent', viewedAt: '2026-12-06T11:00:00' }]);
+  };
+  const expectedBy = { 'Co-parent': 3, Child: 1, PC: 1 };
+
+  // The full-scan reference: every cached sent message on one page.
+  const fullScan = async () => {
+    const parsed = JSON.parse((await handlers.get('ofw_get_unread_sent')!({ size: 1000 })).content[0].text);
+    const by: Record<string, number> = {};
+    for (const u of parsed.unread as Array<{ unreadBy: string[] }>) for (const n of new Set(u.unreadBy)) by[n] = (by[n] ?? 0) + 1;
+    return { count: parsed.unread.length, by };
+  };
+
+  it('ofw_sync_messages reports them from the cache, matching a full scan, with a note line', async () => {
+    seedSent();
+    const { client, spy } = listOnlyClient();
+    setup(client);
+    const result = await handlers.get('ofw_sync_messages')!({});
+    const parsed = JSON.parse(result.content[0].text);
+    expect(parsed.unreadSentCount).toBe(4);
+    expect(parsed.unreadSentByRecipient).toEqual(expectedBy);
+    // Largest count first.
+    expect(Object.keys(parsed.unreadSentByRecipient)).toEqual(['Co-parent', 'Child', 'PC']);
+    expect(parsed.note).toContain('UNREAD SENT: 4 sent messages have not been opened by at least one recipient (by recipient: Co-parent 3, Child 1, PC 1).');
+    expect(parsed.markedReadCount).toBe(0);
+    // No message detail was fetched for the count.
+    expect(paths(spy).filter((p) => p.startsWith('/pub/v3/messages/'))).toEqual([]);
+
+    // Counts first, next to unreadInboxCount; arrays last.
+    const keys = Object.keys(parsed);
+    expect(keys.indexOf('unreadSentCount')).toBe(keys.indexOf('unreadInboxCount') + 1);
+    expect(keys.indexOf('unreadSentByRecipient')).toBe(keys.indexOf('unreadSentCount') + 1);
+    expect(keys.indexOf('unreadSentByRecipient')).toBeLessThan(keys.indexOf('freshness'));
+    expect(keys.slice(-2)).toEqual(['pendingUnread', 'newMessages']);
+
+    const scan = await fullScan();
+    expect(scan).toEqual({ count: parsed.unreadSentCount, by: parsed.unreadSentByRecipient });
+  });
+
+  it('ofw_sync_messages reports zero with no note line when every sent message was read', async () => {
+    upsertMessage(sampleMessageRow({ id: 9, folder: 'sent', recipients: [{ userId: 2, name: 'Co-parent', viewedAt: '2026-12-01T10:00:00' }] }));
+    setup(listOnlyClient().client);
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.unreadSentCount).toBe(0);
+    expect(parsed.unreadSentByRecipient).toEqual({});
+    expect(parsed.note ?? '').not.toContain('UNREAD SENT');
+  });
+
+  it('ofw_status reports them with the sent freshness, without extra requests or affecting complete', async () => {
+    seedSent();
+    markFresh('sent');
+    const { client, spy } = listOnlyClient();
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_status')!({})).content[0].text);
+    expect(parsed.unreadSentCount).toBe(4);
+    expect(parsed.unreadSentByRecipient).toEqual(expectedBy);
+    expect(parsed.unreadSentFreshness.staleness).toBe('fresh');
+    expect(parsed.complete).toBe(true);
+    expect(paths(spy).every((p) => p.startsWith('/pub/v1/messageFolders') || p.includes('folders=3'))).toBe(true);
+    const keys = Object.keys(parsed);
+    expect(keys.indexOf('unreadSentCount')).toBe(keys.indexOf('unreadInboxCount') + 1);
+    expect(keys.indexOf('unreadSentFreshness')).toBe(keys.indexOf('unreadInboxFreshness') + 1);
+  });
+
+  it('ofw_status labels a stale sent cache', async () => {
+    seedSent();
+    setup(listOnlyClient().client);
+    const parsed = JSON.parse((await handlers.get('ofw_status')!({})).content[0].text);
+    expect(parsed.unreadSentCount).toBe(4);
+    expect(parsed.unreadSentFreshness.staleness).not.toBe('fresh');
+  });
+
+  it('ofw_get_unread_sent counts every cached sent message whatever the page, before the list', async () => {
+    seedSent();
+    markFresh('sent');
+    const { client, spy } = listOnlyClient();
+    setup(client);
+    // Page 1 of size 2 holds only the two newest — both read by everyone.
+    const parsed = JSON.parse((await handlers.get('ofw_get_unread_sent')!({ size: 2 })).content[0].text);
+    expect(parsed.unread).toEqual([]);
+    expect(parsed.scanned).toBe(2);
+    expect(parsed.totalUnread).toBe(4);
+    expect(parsed.unreadByRecipient).toEqual(expectedBy);
+    expect(parsed.complete).toBe(false);
+    // An empty page must not read as "everything has been read".
+    expect(parsed.message).toMatch(/totalUnread counts 4 across all cached sent messages/);
+    expect(parsed.message).not.toMatch(/Every sent message scanned/);
+    const keys = Object.keys(parsed);
+    expect(keys.indexOf('totalUnread')).toBeLessThan(keys.indexOf('unread'));
+    expect(keys.indexOf('unreadByRecipient')).toBeLessThan(keys.indexOf('freshness'));
+    expect(keys.at(-1)).toBe('unread');
+
+    const page2 = JSON.parse((await handlers.get('ofw_get_unread_sent')!({ size: 2, page: 2 })).content[0].text);
+    expect(page2.unread).toHaveLength(2);
+    expect(page2.totalUnread).toBe(4);
+    expect(page2).not.toHaveProperty('message');
+
+    const scan = await fullScan();
+    expect(scan).toEqual({ count: parsed.totalUnread, by: parsed.unreadByRecipient });
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
