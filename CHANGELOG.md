@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.33.0](https://github.com/chrischall/ofw-mcp/compare/v2.32.0...v2.33.0) (2026-12-12)
+
+
+### Features
+
+* unread-sent counts on sync/status and a page-independent total ([#483](https://github.com/chrischall/ofw-mcp/issues/483)) ([f4490c4](https://github.com/chrischall/ofw-mcp/commit/f4490c4e08a5f0216044f437f27e12f6642eb808))
+
 ## [2.32.0](https://github.com/chrischall/ofw-mcp/compare/v2.31.0...v2.32.0) (2026-12-12)
 
 
