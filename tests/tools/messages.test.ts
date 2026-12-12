@@ -264,6 +264,148 @@ describe('ofw_sync_messages', () => {
   });
 });
 
+describe('ofw_sync_messages — pendingUnread lists every still-unread inbox message (#475)', () => {
+  const folders = {
+    systemFolders: [
+      { id: '111', folderType: 'INBOX' },
+      { id: '222', folderType: 'SENT_MESSAGES' },
+      { id: '333', folderType: 'DRAFTS' },
+    ],
+  };
+  const liveUnread = {
+    id: 200001, subject: 'Re: Response Requested', author: { name: 'Parent B' }, date: { dateTime: '2026-12-10T16:28:00' },
+    read: false, showNeverViewed: false, recipients: [], preview: 'first lines of the body',
+  };
+  // Serve one inbox page holding `inboxItems`; every other list is empty.
+  const serve = (inboxItems: unknown[], detail: unknown = { body: 'opened', recipients: [] }) => {
+    const client = new OFWClient();
+    const spy = vi.spyOn(client, 'request').mockImplementation(async (_m: string, path: string) => {
+      if (path.startsWith('/pub/v1/messageFolders')) return folders;
+      if (path.includes('folders=111') && path.includes('page=1&')) return { data: inboxItems };
+      if (path.includes('folders=')) return { data: [] };
+      return detail;
+    });
+    return { client, spy };
+  };
+  const detailGets = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter(([, path]) => typeof path === 'string' && path.startsWith('/pub/v3/messages/'));
+
+  it('a message cached unread by sync N is still reported on sync N+1, N+2 — with no extra request', async () => {
+    const first = serve([liveUnread]);
+    setup(first.client);
+    const n = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(n.pendingUnread.map((p: { id: number }) => p.id)).toEqual([200001]);
+
+    for (let i = 0; i < 2; i++) {
+      const later = serve([liveUnread]);
+      setup(later.client);
+      const text = (await handlers.get('ofw_sync_messages')!({})).content[0].text as string;
+      const parsed = JSON.parse(text);
+      // Not new on this call, so the new-this-call fields are empty…
+      expect(parsed.newMessages).toEqual([]);
+      expect(parsed.unreadInbox).toEqual([]);
+      // …but the still-unread message is reported all the same.
+      expect(parsed.pendingUnreadCount).toBe(1);
+      expect(parsed.pendingUnreadTruncated).toBe(false);
+      expect(parsed.pendingUnread).toEqual([{
+        id: 200001, from: 'Parent B', subject: 'Re: Response Requested',
+        sentAt: '2026-12-10T16:28:00-05:00', sentAtDisplay: 'Thu, Dec 10, 2026, 4:28 PM EST',
+      }]);
+      expect(parsed.note).toMatch(/UNREAD INBOX: 1 message is still unread/);
+      // Nothing opened, nothing marked read.
+      expect(detailGets(later.spy)).toEqual([]);
+      expect(parsed.markedReadCount).toBe(0);
+      expect(parsed).not.toHaveProperty('markedRead');
+      expect(getMessage(200001)!.body).toBeNull();
+      // Counts first, arrays last: pendingUnread just before newMessages.
+      const keys = Object.keys(parsed);
+      expect(keys.slice(0, 2)).toEqual(['pendingUnreadCount', 'pendingUnreadTruncated']);
+      expect(keys.slice(-2)).toEqual(['pendingUnread', 'newMessages']);
+      expect(text.indexOf('"pendingUnreadCount"')).toBeLessThan(text.indexOf('"pendingUnread":'));
+    }
+  });
+
+  it('carries subject, sender and time only — never a body or a preview', async () => {
+    const { client } = serve([liveUnread]);
+    setup(client);
+    const text = (await handlers.get('ofw_sync_messages')!({})).content[0].text as string;
+    const parsed = JSON.parse(text);
+    expect(Object.keys(parsed.pendingUnread[0]).sort()).toEqual(['from', 'id', 'sentAt', 'sentAtDisplay', 'subject']);
+    expect(text).not.toContain('first lines of the body');
+  });
+
+  it('an unread message an EARLIER sync cached is listed even when this sync sees nothing new', async () => {
+    upsertMessage(sampleMessageRow({
+      id: 7, folder: 'inbox', subject: 'Old unread', fromUser: '', sentAt: '2026-12-01T09:00:00',
+      body: null, fetchedBodyAt: null, recipients: [], listData: { read: false, author: { name: 'Parent B' } },
+    }));
+    // Read and sent rows never appear.
+    upsertMessage(sampleMessageRow({ id: 8, folder: 'inbox', subject: 'Read', body: 'b', fetchedBodyAt: '2026-12-01T10:00:00Z' }));
+    upsertMessage(sampleMessageRow({ id: 9, folder: 'inbox', subject: 'Read on web', body: null, fetchedBodyAt: null, listData: { read: true } }));
+    upsertMessage(sampleMessageRow({ id: 10, folder: 'sent', subject: 'Mine', body: 'b', recipients: [{ userId: 1, name: 'B', viewedAt: null }] }));
+    const { client, spy } = serve([]);
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.newMessages).toEqual([]);
+    expect(parsed.pendingUnreadCount).toBe(1);
+    expect(parsed.pendingUnread).toEqual([expect.objectContaining({ id: 7, from: 'Parent B', subject: 'Old unread' })]);
+    expect(detailGets(spy)).toEqual([]);
+  });
+
+  it('drops out once read — in the web app (the list flag flips) or through ofw_get_message', async () => {
+    const first = serve([liveUnread, { ...liveUnread, id: 200002, subject: 'Second', date: { dateTime: '2026-12-11T09:00:00' } }]);
+    setup(first.client);
+    expect(JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text).pendingUnreadCount).toBe(2);
+
+    // 200001 read in the web app: the next list reports read:true.
+    const second = serve([{ ...liveUnread, read: true }, { ...liveUnread, id: 200002, subject: 'Second', date: { dateTime: '2026-12-11T09:00:00' } }]);
+    setup(second.client);
+    const afterWeb = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(afterWeb.pendingUnread.map((p: { id: number }) => p.id)).toEqual([200002]);
+    expect(afterWeb.markedReadCount).toBe(0);
+
+    // 200002 read through ofw_get_message (which records fetchedBodyAt).
+    const row = getMessage(200002)!;
+    upsertMessage({ ...row, body: 'read here', fetchedBodyAt: '2026-12-12T08:00:00Z' });
+    const third = serve([]);
+    setup(third.client);
+    const afterGet = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(afterGet.pendingUnreadCount).toBe(0);
+    expect(afterGet.pendingUnread).toEqual([]);
+    expect(afterGet.note ?? '').not.toMatch(/UNREAD INBOX/);
+  });
+
+  it('is capped, newest first, with the real count and a truncation flag ahead of the array', async () => {
+    for (let i = 1; i <= 52; i++) {
+      upsertMessage(sampleMessageRow({
+        id: 300000 + i, folder: 'inbox', subject: `U${i}`, sentAt: `2026-11-${String(Math.ceil(i / 2)).padStart(2, '0')}T${i % 2 === 0 ? '10' : '09'}:00:00`,
+        body: null, fetchedBodyAt: null, recipients: [], listData: { read: false },
+      }));
+    }
+    const { client } = serve([]);
+    setup(client);
+    const parsed = JSON.parse((await handlers.get('ofw_sync_messages')!({})).content[0].text);
+    expect(parsed.pendingUnreadCount).toBe(52);
+    expect(parsed.pendingUnreadTruncated).toBe(true);
+    expect(parsed.pendingUnread).toHaveLength(50);
+    expect(parsed.pendingUnread[0].id).toBe(300052);
+    expect(parsed.note).toMatch(/UNREAD INBOX: 52 messages are still unread/);
+  });
+
+  it('the description points at pendingUnread as the whole unread picture', () => {
+    const server = new McpServer({ name: 'test', version: '0.0.0' });
+    const configs = new Map<string, { description: string }>();
+    vi.spyOn(server, 'registerTool').mockImplementation((name: string, config: unknown) => {
+      configs.set(name, config as { description: string });
+      return undefined as never;
+    });
+    registerMessageTools(server, new OFWClient(), cacheProvider, attachmentIO);
+    const description = configs.get('ofw_sync_messages')!.description;
+    expect(description).toMatch(/pendingUnread lists EVERY inbox message still unread/);
+    expect(description).toMatch(/NOT the whole unread picture/);
+  });
+});
+
 describe('ofw_list_messages (cache-backed)', () => {
   it('returns cached messages for the inbox folder name', async () => {
     upsertMessage({
