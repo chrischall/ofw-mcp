@@ -1,6 +1,7 @@
 import {
   EdgeBlockedError,
   assertNotEdgeBlocked,
+  cancellableSleep,
   detectEdgeBlock,
   loadDotenvSafely,
   parseContentDispositionFilename,
@@ -120,6 +121,34 @@ async function releaseBody(response: Response): Promise<void> {
 export interface CredentialStatus {
   source: ResolvedAuth['source'] | 'cache';
   expiresAt: Date;
+}
+
+const MIN_RETRY_MS = 2_000;
+const MAX_RETRY_MS = 30_000;
+
+function retryDelayMs(headers: Headers): number {
+  const value = headers.get('retry-after')?.trim();
+  if (!value) return MIN_RETRY_MS;
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isNaN(delay) ? MIN_RETRY_MS : Math.max(MIN_RETRY_MS, delay);
+}
+
+function rateLimitDetails(headers: Headers): string {
+  const names = ['retry-after', 'ratelimit', 'ratelimit-policy',
+    ...['ratelimit', 'x-ratelimit', 'x-rate-limit'].flatMap(prefix =>
+      ['limit', 'remaining', 'reset'].map(field => prefix + '-' + field))];
+  const details = names.flatMap(name => {
+    const value = headers.get(name);
+    return value ? [name + ': ' + redactSecrets(value).slice(0, 256)] : [];
+  });
+  return details.join(', ') || 'no recognized rate limit headers';
+}
+
+function rateLimitError(method: string, path: string, first: Headers, replay?: Headers): Error {
+  const initial = rateLimitDetails(first);
+  const details = replay ? `initial: ${initial}; retry: ${rateLimitDetails(replay)}` : initial;
+  const endpoint = path.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id');
+  return new Error(`Rate limited by OFW API (429, ${method} ${endpoint}): ${details}`);
 }
 
 export class OFWClient {
@@ -271,10 +300,12 @@ export class OFWClient {
     const response = await call(false);
     if (response.status === 429) {
       // The attempt is released and its timer cleared before the backoff.
-      await new Promise<void>((r) => setTimeout(r, 2000));
-      if ((await call(true)).status === 429) {
-        throw new Error('Rate limited by OFW API');
-      }
+      const delay = retryDelayMs(response.headers);
+      // Return long cooldowns to the caller instead of holding an MCP call open.
+      if (delay > MAX_RETRY_MS) throw rateLimitError(method, path, response.headers);
+      await cancellableSleep(delay);
+      const replay = await call(true);
+      if (replay.status === 429) throw rateLimitError(method, path, response.headers, replay.headers);
     }
     return result;
   }

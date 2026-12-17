@@ -115,6 +115,48 @@ describe('OFWClient', () => {
     await expect(client.request('GET', '/pub/v1/test')).rejects.toThrow('401');
   });
 
+  it('waits for Retry-After before replaying a sync request', async () => {
+    vi.useFakeTimers();
+    try {
+      const spy = mockFetch([LOGIN_INIT, LOGIN_SUCCESS,
+        { status: 429, headers: { 'retry-after': '5' } },
+        { status: 200, body: {} }]);
+      const result = new OFWClient().request('GET', '/pub/v3/messages');
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(spy).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(spy).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a long cooldown without retrying or exposing private headers', async () => {
+    const until = new Date(Date.now() + 120000).toUTCString();
+    const spy = mockFetch([LOGIN_INIT, LOGIN_SUCCESS,
+      { status: 429, headers: { 'retry-after': until, 'x-ratelimit-remaining': '0', 'set-cookie': 'private' } }]);
+    await expect(new OFWClient().request('GET', '/pub/v3/messages?folders=private'))
+      .rejects.toMatchObject({ message: `Rate limited by OFW API (429, GET /pub/v3/messages): retry-after: ${until}, x-ratelimit-remaining: 0` });
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it('cancels the cooldown without sending another request', async () => {
+    vi.useFakeTimers();
+    try {
+      const caller = new AbortController();
+      const spy = mockFetch([LOGIN_INIT, LOGIN_SUCCESS, { status: 429, headers: { 'retry-after': '30' } }]);
+      const pending = withCallSignal(caller.signal, () => new OFWClient().request('GET', '/pub/v3/messages'));
+      await vi.advanceTimersByTimeAsync(1);
+      caller.abort();
+      await expect(pending).rejects.toBe(caller.signal.reason);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('retries once on 429 after 2s delay', async () => {
     vi.useFakeTimers();
     const spy = mockFetch([
@@ -134,20 +176,20 @@ describe('OFWClient', () => {
     vi.useRealTimers();
   });
 
-  it('throws on second 429', async () => {
+  it('retains initial quota headers when the second 429 omits them', async () => {
     vi.useFakeTimers();
     mockFetch([
       LOGIN_INIT,
       LOGIN_SUCCESS,
-      { status: 429, body: {} },
-      { status: 429, body: {} },
+      { status: 429, headers: { 'x-ratelimit-remaining': '0' } },
+      { status: 429, headers: { 'retry-after': '60' } },
     ]);
 
     const client = new OFWClient();
     const promise = client.request('GET', '/pub/v1/test');
     promise.catch(() => {});
     await vi.advanceTimersByTimeAsync(2000);
-    await expect(promise).rejects.toThrow('Rate limited');
+    await expect(promise).rejects.toThrow('initial: x-ratelimit-remaining: 0; retry: retry-after: 60');
     vi.useRealTimers();
   });
 
