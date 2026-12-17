@@ -11,6 +11,22 @@ export const OFW_PROTOCOL_HEADERS = {
   'ofw-version': '1.0.0',
 } as const;
 
+// Node's fetch sends `User-Agent: node` when no User-Agent is set, and OFW's
+// API rate-limits that with HTTP 429. A browser-like value gets 200 OK.
+// Override with OFW_USER_AGENT (blank/unset falls back to the default).
+export const DEFAULT_OFW_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export function getOfwUserAgent(): string {
+  const override = process.env.OFW_USER_AGENT?.trim();
+  return override ? override : DEFAULT_OFW_USER_AGENT;
+}
+
+/** Protocol headers plus the User-Agent for every OFW API/login request. */
+export function ofwProtocolHeaders(): Record<string, string> {
+  return { ...OFW_PROTOCOL_HEADERS, 'User-Agent': getOfwUserAgent() };
+}
+
 // OFW doesn't return a token expiry, so we synthesize one. Six hours is
 // empirically long enough to be useful and short enough that the 401
 // re-auth replay path stays a rare event rather than the common case.
