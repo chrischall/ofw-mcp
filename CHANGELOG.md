@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.33.0](https://github.com/chrischall/ofw-mcp/compare/v2.32.0...v2.33.0) (2026-12-18)
+
+
+### Features
+
+* unread-sent counts on sync/status and a page-independent total ([#483](https://github.com/chrischall/ofw-mcp/issues/483)) ([f4490c4](https://github.com/chrischall/ofw-mcp/commit/f4490c4e08a5f0216044f437f27e12f6642eb808))
+
+
+### Bug Fixes
+
+* **deps:** bump the production-dependencies group with 2 updates ([3978d3b](https://github.com/chrischall/ofw-mcp/commit/3978d3bd9f831c90a0cbd317200b6dd4574cfadb))
+* honor OFW Retry-After and report rate limit headers (thanks @Luciusp) ([#487](https://github.com/chrischall/ofw-mcp/issues/487)) ([cffbdb2](https://github.com/chrischall/ofw-mcp/commit/cffbdb29c119ef9447e862c7291e2d7565ec19b2))
+
 ## [2.32.0](https://github.com/chrischall/ofw-mcp/compare/v2.31.0...v2.32.0) (2026-12-12)
 
 
