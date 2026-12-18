@@ -91,9 +91,11 @@ returned id and check the body/subject actually match what you sent. See
 - **401** — the token expired or was invalidated. OFW has no refresh-token
   flow; re-mint by reloading/re-signing-in on the `ourfamilywizard.com`
   tab, then re-run the capture step above.
-- **429** — OFW's own client waits 2s and retries exactly once
-  (`src/client.ts`); do the same: `sleep 2` and resend the identical
-  request. A second 429 is a real rate-limit — back off further.
+- **429** — wait for the `Retry-After` response header (2 seconds if it is
+  absent or shorter), then resend the identical request once, as
+  `src/client.ts` does. If it asks for more than 30 seconds, or a second 429
+  arrives, stop sending OFW requests until that time has passed. The recipe at
+  the end of `references/requests.md` does this.
 - Any other non-2xx is a real upstream error — surface the response body.
 
 All 20 endpoint operations, request bodies, and `jq` projections are in

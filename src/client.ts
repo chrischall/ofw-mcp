@@ -2,6 +2,7 @@ import {
   EdgeBlockedError,
   assertNotEdgeBlocked,
   cancellableSleep,
+  currentCallSignal,
   detectEdgeBlock,
   loadDotenvSafely,
   parseContentDispositionFilename,
@@ -123,14 +124,49 @@ export interface CredentialStatus {
   expiresAt: Date;
 }
 
+// A 429 is replayed after OFW's Retry-After, or after this when it names none
+// (or a shorter one).
 const MIN_RETRY_MS = 2_000;
-const MAX_RETRY_MS = 30_000;
+// The most ONE TOOL CALL may spend waiting on 429s, across all its requests.
+// Per request it would add up: a send whose POST and confirming GET each waited
+// 30s would outlast a 60s client timeout after the message had already gone
+// out, inviting a duplicate.
+const MAX_RETRY_WAIT_MS = 30_000;
+// The longest a cooldown is remembered, so a nonsense Retry-After cannot lock
+// the client out until a restart. After it, one request finds out again.
+const MAX_COOLDOWN_MS = 15 * 60_000;
 
+/** The wait OFW asked for, in ms (seconds or an HTTP date), never under the minimum. */
 function retryDelayMs(headers: Headers): number {
-  const value = headers.get('retry-after')?.trim();
-  if (!value) return MIN_RETRY_MS;
-  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
-  return Number.isNaN(delay) ? MIN_RETRY_MS : Math.max(MIN_RETRY_MS, delay);
+  const value = headers.get('retry-after')?.trim() ?? '';
+  if (/^\d+(\.\d+)?$/.test(value)) return Math.max(MIN_RETRY_MS, Number(value) * 1000);
+  // Only a string that starts like an HTTP date: Date.parse accepts almost
+  // any text containing a number.
+  const until = /^(mon|tue|wed|thu|fri|sat|sun)/i.test(value) ? Date.parse(value) : NaN;
+  return Number.isNaN(until) ? MIN_RETRY_MS : Math.max(MIN_RETRY_MS, until - Date.now());
+}
+
+interface RetryBudget {
+  spentMs: number;
+  /** End of the latest wait granted, so overlapping waits are charged once. */
+  waitingUntil: number;
+}
+
+// Keyed by the tool call's own signal, which is unique to the call. Outside a
+// tool call there is none, and the budget covers the single request.
+const retryBudgets = new WeakMap<AbortSignal, RetryBudget>();
+
+/** Charge a wait to the current tool call. False when it does not fit. */
+function reserveRetryWait(delay: number): boolean {
+  const signal = currentCallSignal();
+  const budget = (signal && retryBudgets.get(signal)) ?? { spentMs: 0, waitingUntil: 0 };
+  const now = Date.now();
+  const added = Math.max(0, now + delay - Math.max(now, budget.waitingUntil));
+  if (budget.spentMs + added > MAX_RETRY_WAIT_MS) return false;
+  budget.spentMs += added;
+  budget.waitingUntil = Math.max(budget.waitingUntil, now + delay);
+  if (signal) retryBudgets.set(signal, budget);
+  return true;
 }
 
 function rateLimitDetails(headers: Headers): string {
@@ -147,8 +183,12 @@ function rateLimitDetails(headers: Headers): string {
 function rateLimitError(method: string, path: string, first: Headers, replay?: Headers): Error {
   const initial = rateLimitDetails(first);
   const details = replay ? `initial: ${initial}; retry: ${rateLimitDetails(replay)}` : initial;
-  const endpoint = path.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id');
-  return new Error(`Rate limited by OFW API (429, ${method} ${endpoint}): ${details}`);
+  return new Error(`Rate limited by OFW API (429, ${method} ${endpointOf(path)}): ${details}`);
+}
+
+/** The path without its query string or ids, for an error message. */
+function endpointOf(path: string): string {
+  return path.split('?')[0].replace(/\/\d+(?=\/|$)/g, '/:id');
 }
 
 export class OFWClient {
@@ -171,6 +211,9 @@ export class OFWClient {
   // Which path minted the token currently held. Unset while the token is one
   // the TokenManager restored from the session cache — nothing was minted.
   private mintedBy: ResolvedAuth['source'] | undefined;
+
+  // Until when (epoch ms) OFW's last 429 asked us to send nothing.
+  private cooldownUntil = 0;
 
   constructor(opts?: { resolveAuth?: () => Promise<ResolvedAuth> }) {
     this.authResolver = opts?.resolveAuth;
@@ -252,6 +295,24 @@ export class OFWClient {
     }));
   }
 
+  private startCooldown(delay: number): void {
+    this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + Math.min(delay, MAX_COOLDOWN_MS));
+  }
+
+  // Refuse locally while OFW's cooldown runs. Several callers loop over
+  // requests and swallow each failure, so without this one long Retry-After
+  // turns into a burst of requests OFW has already refused. The message keeps
+  // the "Rate limited by OFW API" prefix: nothing was sent, so for a write it
+  // is a definitive rejection (isDefinitiveRejection in tools/_shared.ts).
+  private assertNotCoolingDown(method: string, path: string): void {
+    const remaining = this.cooldownUntil - Date.now();
+    if (remaining <= 0) return;
+    throw new Error(
+      `Rate limited by OFW API (${method} ${endpointOf(path)} was not sent): OFW asked this server to wait. `
+      + `Try again in ${Math.ceil(remaining / 1000)} seconds.`,
+    );
+  }
+
   // Authenticated fetch for both JSON and binary callers. Auth (proactive
   // refresh inside the skew window + one 401-replay, guarded against a
   // double-refresh under concurrency) is delegated to the shared TokenManager's
@@ -297,15 +358,26 @@ export class OFWClient {
         }, retry || attempt++ > 0);
       });
     };
+    this.assertNotCoolingDown(method, path);
     const response = await call(false);
     if (response.status === 429) {
-      // The attempt is released and its timer cleared before the backoff.
       const delay = retryDelayMs(response.headers);
-      // Return long cooldowns to the caller instead of holding an MCP call open.
-      if (delay > MAX_RETRY_MS) throw rateLimitError(method, path, response.headers);
+      // A wait OFW asked for holds for every request. The 2s fallback is only
+      // our guess, so it holds back others only once the replay fails too.
+      if (response.headers.get('retry-after')) this.startCooldown(delay);
+      // Return a wait that does not fit to the caller instead of holding an
+      // MCP call open.
+      if (!reserveRetryWait(delay)) {
+        this.startCooldown(delay);
+        throw rateLimitError(method, path, response.headers);
+      }
+      // The attempt is released and its timer cleared before the backoff.
       await cancellableSleep(delay);
       const replay = await call(true);
-      if (replay.status === 429) throw rateLimitError(method, path, response.headers, replay.headers);
+      if (replay.status === 429) {
+        this.startCooldown(retryDelayMs(replay.headers));
+        throw rateLimitError(method, path, response.headers, replay.headers);
+      }
     }
     return result;
   }
