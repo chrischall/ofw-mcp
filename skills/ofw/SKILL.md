@@ -60,6 +60,7 @@ Anywhere else, add it to `.mcp.json` in your project (or `~/.claude.json`):
 | `OFW_FRESHNESS_TTL_SECONDS` | no | How long a verified-against-OFW folder stays labelled `fresh` in read tools' `freshness` block (default 300). Unusable values fall back to the default — a typo must never widen the window in which stale data reads as current. |
 | `OFW_SYNC_MAX_REQUESTS` | no | Per-call OFW-request budget for ofw_sync_messages: a positive integer caps how many OFW requests one sync call may make before pausing; the next call resumes where it left off. Unset means unbounded (local installs walk fully in one call). |
 | `OFW_REQUEST_TIMEOUT_MS` | no | Per-request timeout for OFW API calls, in milliseconds (default 30000). Each retry gets its own fresh window. |
+| `OFW_USER_AGENT` | no | User-Agent sent to OurFamilyWizard (default: ofw-mcp and its version). Change it only if OFW answers "Rate limited" while the website works. |
 | `OFW_DEBUG_LOG` | no | Log every OFW request/response to stderr (Authorization redacted). Diagnostic only. |
 | `DISPLAY_TZ` | no | IANA zone (e.g. America/New_York, the default) for every `<field>Display` value, and the zone a NAIVE source timestamp is assumed to be wall-clock in. OFW's API reports naive local times in the account's own zone, so this must match it. Unrecognized values fall back to the default. |
 | `FETCHPROXY_WS_PORT` | no | Localhost port of the fetchproxy concentrator the ContextMint Bridge extension connects to (default 37149). Every MCP on one machine shares it, so move it for all of them or not at all. |

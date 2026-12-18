@@ -2,29 +2,46 @@
 // auth-password.ts (form-login). Kept in a leaf module to avoid an import
 // cycle between client.ts → auth.ts → auth-password.ts.
 
+import { readEnvVar } from '@chrischall/mcp-utils';
+import { VERSION } from './version.js';
+
 export const BASE_URL = 'https://ofw.ourfamilywizard.com';
 
 // Required on every OFW API request. `ofw-version` is the OFW protocol
 // version, not this package's version — do NOT bump it during a release.
-export const OFW_PROTOCOL_HEADERS = {
+// Not exported: requests take `ofwProtocolHeaders()`, which adds the
+// User-Agent.
+const OFW_PROTOCOL_HEADERS = {
   'ofw-client': 'WebApplication',
   'ofw-version': '1.0.0',
 } as const;
 
-// Node's fetch sends `User-Agent: node` when no User-Agent is set, and OFW's
-// API rate-limits that with HTTP 429. A browser-like value gets 200 OK.
-// Override with OFW_USER_AGENT (blank/unset falls back to the default).
-export const DEFAULT_OFW_USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+// Without this, Node's fetch sends `User-Agent: node`. One user's requests
+// with that label drew HTTP 429 while a browser label drew 200 (#488). It did
+// not reproduce on another account on 2026-12-18, where `node`, this label and
+// a browser label all drew 200. So name this server honestly, and leave any
+// other label to OFW_USER_AGENT.
+export const DEFAULT_OFW_USER_AGENT = `ofw-mcp/${VERSION} (+https://github.com/chrischall/ofw-mcp)`;
 
-export function getOfwUserAgent(): string {
-  const override = process.env.OFW_USER_AGENT?.trim();
-  return override ? override : DEFAULT_OFW_USER_AGENT;
-}
-
-/** Protocol headers plus the User-Agent for every OFW API/login request. */
+/**
+ * Protocol headers plus the User-Agent, for every OFW API and login request.
+ * An OFW_USER_AGENT that cannot be sent as a header throws an error naming the
+ * variable; fetch's own error would not.
+ */
 export function ofwProtocolHeaders(): Record<string, string> {
-  return { ...OFW_PROTOCOL_HEADERS, 'User-Agent': getOfwUserAgent() };
+  const headers = {
+    ...OFW_PROTOCOL_HEADERS,
+    'User-Agent': readEnvVar('OFW_USER_AGENT') ?? DEFAULT_OFW_USER_AGENT,
+  };
+  try {
+    new Headers(headers);
+  } catch {
+    throw new Error(
+      'OFW_USER_AGENT cannot be sent as an HTTP header. Use plain text on one line, '
+      + 'without curly quotes or emoji, or unset it to use the default.',
+    );
+  }
+  return headers;
 }
 
 // OFW doesn't return a token expiry, so we synthesize one. Six hours is

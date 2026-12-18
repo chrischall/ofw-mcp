@@ -69,7 +69,7 @@ export async function loginWithPassword(
   const initUrl = `${BASE_URL}/ofw/login.form`;
   assertOfwUrl(initUrl);
   const initResponse = await fetch(initUrl, {
-    headers: { ...ofwProtocolHeaders() },
+    headers: ofwProtocolHeaders(),
     redirect: 'manual',
     // Honour a caller who has given up (mcp-utils `cancel`). A sign-in
     // nobody is waiting for should not keep hitting OFW, which counts

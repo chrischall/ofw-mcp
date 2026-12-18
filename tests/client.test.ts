@@ -1,6 +1,7 @@
 import { withCallSignal } from '@chrischall/mcp-utils';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OFWClient } from '../src/client.js';
+import { DEFAULT_OFW_USER_AGENT } from '../src/protocol.js';
 
 const MOCK_TOKEN = 'test-token-abc';
 
@@ -343,6 +344,36 @@ describe('OFWClient', () => {
     const h = init.headers as Record<string, string>;
     expect(h['ofw-client']).toBe('WebApplication');
     expect(h['ofw-version']).toBe('1.0.0');
+  });
+
+  // Asserted on the fetch calls themselves, not the header helper: a call site
+  // that stops using the helper must fail here (#488).
+  it.each([
+    ['the default', undefined, DEFAULT_OFW_USER_AGENT],
+    ['an OFW_USER_AGENT override', 'CustomAgent/2.0', 'CustomAgent/2.0'],
+  ])('sends %s User-Agent on sign-in, JSON, upload and download requests', async (_label, env, expected) => {
+    vi.stubEnv('OFW_USER_AGENT', env);
+    try {
+      const spy = mockFetch([LOGIN_INIT, LOGIN_SUCCESS]);
+      const client = new OFWClient();
+      await client.request('GET', '/pub/v1/test');
+      await client.request('POST', '/pub/v1/upload', new FormData());
+      await client.requestBinary('GET', '/pub/v1/download');
+
+      const sent = spy.mock.calls.map(([url, init]) => [
+        new URL(url as string).pathname,
+        new Headers(init?.headers).get('user-agent'),
+      ]);
+      expect(sent).toEqual([
+        ['/ofw/login.form', expected],
+        ['/ofw/login', expected],
+        ['/pub/v1/test', expected],
+        ['/pub/v1/upload', expected],
+        ['/pub/v1/download', expected],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   describe('response body timeout', () => {

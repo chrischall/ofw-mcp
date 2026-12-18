@@ -424,6 +424,8 @@ On a hosted connector the server also reaches mcp-host's own blob store (`MCP_BL
 
 **"fetchproxy fallback failed"** / **"ContextMint Bridge is down"** — the env-var path wasn't configured and the extension couldn't be reached. Confirm ContextMint Bridge is installed, signed into OFW, and that it's running (open the extension popup). If you want to disable the fallback entirely, set `OFW_DISABLE_FETCHPROXY=1`.
 
+**"Rate limited by OFW API"** — OFW answered 429 twice. Wait a few minutes and try again. If it keeps happening while the OFW website works for you, OFW may be refusing the label this server sends (`User-Agent: ofw-mcp/<version> …`): set `OFW_USER_AGENT` to another value, restart, and please [open an issue](https://github.com/chrischall/ofw-mcp/issues) saying what worked.
+
 **"OFW login not attempted — this OurFamilyWizard email and password were already rejected"** — OFW refused these credentials earlier in this session. OFW counts failed sign-ins against the account, so the server does not re-send a rejected password on every call. Update `OFW_USERNAME` / `OFW_PASSWORD` to your current login (or restart the server) and try again.
 
 **403 Forbidden** — wrong credentials. Verify your username/password at [ofw.ourfamilywizard.com](https://ofw.ourfamilywizard.com).

@@ -58,6 +58,7 @@
         "OFW_FRESHNESS_TTL_SECONDS": "${user_config.ofw_freshness_ttl_seconds}",
         "OFW_SYNC_MAX_REQUESTS": "${user_config.ofw_sync_max_requests}",
         "OFW_REQUEST_TIMEOUT_MS": "${user_config.ofw_request_timeout_ms}",
+        "OFW_USER_AGENT": "${user_config.ofw_user_agent}",
         "OFW_DEBUG_LOG": "${user_config.ofw_debug_log}",
         "DISPLAY_TZ": "${user_config.display_tz}",
         "FETCHPROXY_WS_PORT": "${user_config.fetchproxy_ws_port}",
@@ -215,6 +216,12 @@
       "type": "string",
       "title": "Request timeout in ms (advanced)",
       "description": "Per-request timeout for OFW API calls, in milliseconds (default 30000). Each retry gets its own fresh window.",
+      "required": false
+    },
+    "ofw_user_agent": {
+      "type": "string",
+      "title": "User-Agent (advanced)",
+      "description": "User-Agent sent to OurFamilyWizard (default: ofw-mcp and its version). Change it only if OFW answers \"Rate limited\" while the website works.",
       "required": false
     },
     "ofw_debug_log": {
