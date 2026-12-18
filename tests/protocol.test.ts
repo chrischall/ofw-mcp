@@ -1,7 +1,48 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { assertOfwUrl, BASE_URL, RECEIPT_HOST_SUFFIX } from '../src/protocol.js';
+import {
+  assertOfwUrl,
+  BASE_URL,
+  DEFAULT_OFW_USER_AGENT,
+  ofwProtocolHeaders,
+  RECEIPT_HOST_SUFFIX,
+} from '../src/protocol.js';
+import { VERSION } from '../src/version.js';
+
+describe('OFW_USER_AGENT', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('identifies this server and its version by default', () => {
+    expect(DEFAULT_OFW_USER_AGENT).toBe(`ofw-mcp/${VERSION} (+https://github.com/chrischall/ofw-mcp)`);
+  });
+
+  it.each([
+    ['blank', '  '],
+    ['an unexpanded placeholder', '${OFW_USER_AGENT}'],
+    ['an unexpanded mcpb placeholder', '${user_config.ofw_user_agent}'],
+  ])('uses the default when the variable is %s', (_label, value) => {
+    vi.stubEnv('OFW_USER_AGENT', value);
+    expect(ofwProtocolHeaders()).toEqual({
+      'ofw-client': 'WebApplication',
+      'ofw-version': '1.0.0',
+      'User-Agent': DEFAULT_OFW_USER_AGENT,
+    });
+  });
+
+  it('uses OFW_USER_AGENT when set', () => {
+    vi.stubEnv('OFW_USER_AGENT', ' CustomAgent/2.0 ');
+    expect(ofwProtocolHeaders()['User-Agent']).toBe('CustomAgent/2.0');
+  });
+
+  it.each([
+    ['a line break', 'Custom\nAgent'],
+    ['a curly quote', 'Custom \u201cAgent\u201d'],
+  ])('names the variable when the value contains %s', (_label, value) => {
+    vi.stubEnv('OFW_USER_AGENT', value);
+    expect(() => ofwProtocolHeaders()).toThrow(/OFW_USER_AGENT/);
+  });
+});
 
 describe('assertOfwUrl (egress allowlist)', () => {
   it('allows URLs on the OFW host', () => {

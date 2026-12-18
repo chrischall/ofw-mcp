@@ -12,7 +12,7 @@
 
 import { createHash } from 'node:crypto';
 import { assertNotEdgeBlocked, currentCallSignal } from '@chrischall/mcp-utils';
-import { BASE_URL, OFW_PROTOCOL_HEADERS, OFW_TOKEN_TTL_MS, assertOfwUrl } from './protocol.js';
+import { BASE_URL, ofwProtocolHeaders, OFW_TOKEN_TTL_MS, assertOfwUrl } from './protocol.js';
 
 export interface PasswordLoginResult {
   token: string;
@@ -69,7 +69,7 @@ export async function loginWithPassword(
   const initUrl = `${BASE_URL}/ofw/login.form`;
   assertOfwUrl(initUrl);
   const initResponse = await fetch(initUrl, {
-    headers: { ...OFW_PROTOCOL_HEADERS },
+    headers: ofwProtocolHeaders(),
     redirect: 'manual',
     // Honour a caller who has given up (mcp-utils `cancel`). A sign-in
     // nobody is waiting for should not keep hitting OFW, which counts
@@ -91,7 +91,7 @@ export async function loginWithPassword(
     method: 'POST',
     signal: currentCallSignal(),
     headers: {
-      ...OFW_PROTOCOL_HEADERS,
+      ...ofwProtocolHeaders(),
       Accept: 'application/json',
       'Content-Type': 'application/x-www-form-urlencoded',
       ...(sessionCookie ? { Cookie: sessionCookie } : {}),

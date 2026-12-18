@@ -156,6 +156,12 @@
           "format": "string"
         },
         {
+          "name": "OFW_USER_AGENT",
+          "description": "User-Agent sent to OurFamilyWizard (default: ofw-mcp and its version). Change it only if OFW answers \"Rate limited\" while the website works.",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
           "name": "OFW_DEBUG_LOG",
           "description": "Log every OFW request/response to stderr (Authorization redacted). Diagnostic only.",
           "isRequired": false,
