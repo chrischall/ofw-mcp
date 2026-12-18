@@ -460,7 +460,7 @@ export class UnconfirmedWriteError extends Error {
 
 /**
  * True when a failed request is a DEFINITIVE rejection — OFW answered with a
- * 4xx (other than 408 Request Timeout) or a repeated 429 — so the write
+ * 4xx (other than 408 Request Timeout) or a terminal 429 — so the write
  * certainly did not happen. Anything else (timeout, network error, 5xx,
  * cancellation) leaves the outcome unknown.
  */
@@ -474,7 +474,7 @@ function isDefinitiveRejection(e: unknown): boolean {
 /**
  * Issue a write that lands on the shared, court-visible record (an expense,
  * a calendar change, a journal entry) and classify how it failed. A
- * definitive rejection (4xx, repeated 429) is rethrown as-is: nothing landed
+ * definitive rejection (4xx, terminal 429) is rethrown as-is: nothing landed
  * and a retry is safe. Anything else — a timeout, a dropped connection, a
  * 5xx, a cancellation — is an UnconfirmedWriteError, because OFW may already
  * have accepted the write, and a model that reads a plain "request timed out"

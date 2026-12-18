@@ -292,13 +292,22 @@ curl -s -X POST 'https://ofw.ourfamilywizard.com/pub/v1/journals' \
 
 ```sh
 RESP_FILE=$(mktemp /tmp/ofw-resp.XXXXXX.json)
-trap 'rm -f "$RESP_FILE"' EXIT
+HEAD_FILE=$(mktemp /tmp/ofw-head.XXXXXX)
+trap 'rm -f "$RESP_FILE" "$HEAD_FILE"' EXIT
 
-call() { curl -s -o "$RESP_FILE" -w '%{http_code}' "$@" "${AUTH_HEADERS[@]}"; }
+call() { curl -s -D "$HEAD_FILE" -o "$RESP_FILE" -w '%{http_code}' "$@" "${AUTH_HEADERS[@]}"; }
 
 STATUS=$(call 'https://ofw.ourfamilywizard.com/pub/v2/profiles')
 if [ "$STATUS" = "429" ]; then
-  sleep 2
+  RETRY=$(tr -d '\r' < "$HEAD_FILE" | sed -n 's/^[Rr]etry-[Aa]fter: *//p' | tail -1)
+  case "$RETRY" in
+    '') WAIT=2 ;;
+    *[!0-9]*) echo "rate limited — OFW says: Retry-After: $RETRY" >&2; exit 1 ;;
+    *) WAIT=$RETRY ;;
+  esac
+  [ "$WAIT" -ge 2 ] || WAIT=2
+  [ "$WAIT" -le 30 ] || { echo "rate limited — try again in $WAIT seconds" >&2; exit 1; }
+  sleep "$WAIT"
   STATUS=$(call 'https://ofw.ourfamilywizard.com/pub/v2/profiles')
 fi
 if [ "$STATUS" = "401" ]; then
