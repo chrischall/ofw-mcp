@@ -11,7 +11,7 @@
 ### Bug Fixes
 
 * **deps:** bump the production-dependencies group with 2 updates ([3978d3b](https://github.com/chrischall/ofw-mcp/commit/3978d3bd9f831c90a0cbd317200b6dd4574cfadb))
-* honor OFW Retry-After and report rate limit headers ([#487](https://github.com/chrischall/ofw-mcp/issues/487)) ([cffbdb2](https://github.com/chrischall/ofw-mcp/commit/cffbdb29c119ef9447e862c7291e2d7565ec19b2))
+* honor OFW Retry-After and report rate limit headers (thanks @Luciusp) ([#487](https://github.com/chrischall/ofw-mcp/issues/487)) ([cffbdb2](https://github.com/chrischall/ofw-mcp/commit/cffbdb29c119ef9447e862c7291e2d7565ec19b2))
 
 ## [2.32.0](https://github.com/chrischall/ofw-mcp/compare/v2.31.0...v2.32.0) (2026-12-12)
 
