@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.33.1](https://github.com/chrischall/ofw-mcp/compare/v2.33.0...v2.33.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** bump the production-dependencies group with 2 updates ([#491](https://github.com/chrischall/ofw-mcp/issues/491)) ([6a00e56](https://github.com/chrischall/ofw-mcp/commit/6a00e56484a67400be0cbbdd42455d245899cbf8))
+
 ## [2.33.0](https://github.com/chrischall/ofw-mcp/compare/v2.32.0...v2.33.0) (2026-12-18)
 
 
