@@ -115,7 +115,9 @@ extension are up and working.
   unless `FETCHPROXY_WS_PORT` / `FETCHPROXY_WS_HOST` change them), the
   `fpx` (`@fetchproxy/cli`) version as `serverVersion` (the label `fpx`
   sends to the extension, not the version of the `@fetchproxy/server`
-  package it runs on), and the timeouts in effect. In other words, it shows that `fpx` runs and that the
+  package it runs on), and the timeouts in effect (`fetchTimeoutMs` is the
+  fetch verbs' limit: 30000 unless `--timeout <seconds>` or `FPX_TIMEOUT_MS`
+  changes it, `0` for none). In other words, it shows that `fpx` runs and that the
   profile exists.
 - **It cannot show:** whether the extension is connected, whether this
   profile is paired, whether a tab is open, or anything about another
