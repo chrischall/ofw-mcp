@@ -1,0 +1,55 @@
+name: Dependabot lockfix
+
+# Thin stub — the logic lives in chrischall/workflows.
+# This repo's fpx skill ships a verbatim copy of @fetchproxy/cli's
+# skill-reference/SETUP.md, and a test pins the two equal, so a dependabot
+# bump that changes the text fails CI. This re-copies it on dependabot PRs and
+# pushes it back with the PAT so CI retriggers.
+#
+# `pull_request`, NOT `pull_request_target`: GitHub blocks the latter on public
+# repos by default. A dependabot-triggered `pull_request` run sees only
+# DEPENDABOT secrets, so the PAT must be stored as one under the same name.
+# Fork PRs never get past the dependabot[bot] guards and see no secrets.
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+# The reusable's job requests `contents: read` (checkout); a called workflow
+# can only downgrade the caller's grant, so `{}` here startup-fails every run.
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-lockfix-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lockfix:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    uses: chrischall/workflows/.github/workflows/reusable-dependabot-lockfix.yml@main
+    with:
+      node-version: "26"
+      # Only files that open with the reference's own heading are overwritten,
+      # so an unrelated references/SETUP.md is never touched.
+      lockfix-command: |
+        npm ci --ignore-scripts
+        src=node_modules/@fetchproxy/cli/skill-reference/SETUP.md
+        heading=$(head -n 1 "$src")
+        found=0
+        for f in skills/*/references/fpx-setup.md skills/*/references/SETUP.md; do
+          if [ -f "$f" ] && [ "$(head -n 1 "$f")" = "$heading" ]; then
+            cp "$src" "$f"
+            found=1
+          fi
+        done
+        if [ "$found" = 0 ]; then
+          echo "::error::no copy of $src under skills/*/references/ to refresh"
+          exit 1
+        fi
+      commit-paths: skills/*/references/fpx-setup.md skills/*/references/SETUP.md
+      # [dependabot skip] lets dependabot keep rebasing over this commit; the
+      # rebase then triggers a fresh run.
+      commit-message: "chore(deps-dev): sync the fpx setup reference with @fetchproxy/cli [dependabot skip]"
+    secrets:
+      release_pat: ${{ secrets.RELEASE_PAT }}

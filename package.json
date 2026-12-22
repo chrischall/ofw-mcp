@@ -1,6 +1,6 @@
 {
   "name": "ofw-mcp",
-  "version": "2.32.0",
+  "version": "2.33.1",
   "license": "MIT",
   "mcpName": "io.github.chrischall/ofw-mcp",
   "description": "OurFamilyWizard MCP server for Claude — developed and maintained by AI (Claude Code)",
@@ -42,7 +42,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@fetchproxy/cli": "^3.9.0",
+    "@fetchproxy/cli": "^3.10.0",
     "@modelcontextprotocol/client": "^2.3.0",
     "@types/node": "^26.0.0",
     "@vitest/coverage-v8": "^5.0.0",

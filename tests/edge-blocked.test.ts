@@ -267,7 +267,7 @@ describe('a block on a tool request throws EdgeBlockedError', () => {
       const err = await pending;
 
       expect(err).not.toBeInstanceOf(EdgeBlockedError);
-      expect((err as Error).message).toBe('Rate limited by OFW API');
+      expect((err as Error).message).toBe('Rate limited by OFW API (429, GET /pub/v2/profiles): initial: no recognized rate limit headers; retry: no recognized rate limit headers');
       expect(apiCalls()).toBe(2);
     } finally {
       vi.useRealTimers();

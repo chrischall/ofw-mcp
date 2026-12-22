@@ -429,6 +429,8 @@ describe('postMessageAndRefetch — unknown vs definitive failures', () => {
     await expect(post(rejected)).rejects.toBe(rejected);
     const limited = new Error('Rate limited by OFW API');
     await expect(post(limited)).rejects.toBe(limited);
+    const notSent = new Error('Rate limited by OFW API (POST /pub/v3/messages was not sent): OFW asked this server to wait. Try again in 9 seconds.');
+    await expect(post(notSent)).rejects.toBe(notSent);
   });
 });
 
