@@ -138,6 +138,11 @@ env:
       default; useful when a read is failing and you need to see the upstream
       exchange. On a hosted server only method, path, status and timing are
       logged — request and response bodies are replaced by their size.
+  - name: OFW_USER_AGENT
+    required: false
+    help: >-
+      User-Agent sent to OurFamilyWizard. Defaults to ofw-mcp and its version.
+      Change it only if OFW answers "Rate limited" while the website works.
   - name: OFW_AUTO_REFRESH
     required: false
     help: >-

@@ -16,7 +16,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { resolveAuth, type ResolvedAuth } from './auth.js';
 import { createSessionCache, reportCacheWriteFailure } from './session-cache.js';
-import { BASE_URL, OFW_PROTOCOL_HEADERS, OFW_TOKEN_TTL_MS, OFW_TOKEN_EXPIRY_SKEW_MS, assertOfwUrl } from './protocol.js';
+import { BASE_URL, ofwProtocolHeaders, OFW_TOKEN_TTL_MS, OFW_TOKEN_EXPIRY_SKEW_MS, assertOfwUrl } from './protocol.js';
 
 // Load .env for local dev; silently skip if dotenv is unavailable (e.g. mcpb
 // bundle). loadDotenvSafely applies override:false + quiet:true and swallows a
@@ -398,7 +398,7 @@ export class OFWClient {
   ): Promise<Response> {
     const isFormData = body instanceof FormData;
     const headers: Record<string, string> = {
-      ...OFW_PROTOCOL_HEADERS,
+      ...ofwProtocolHeaders(),
       Accept: accept,
       Authorization: `Bearer ${token}`,
     };
