@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.33.2](https://github.com/chrischall/ofw-mcp/compare/v2.33.1...v2.33.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **client:** identify as ofw-mcp instead of Node's default User-Agent; add OFW_USER_AGENT (thanks @adubkov) ([#489](https://github.com/chrischall/ofw-mcp/issues/489)) ([439554e](https://github.com/chrischall/ofw-mcp/commit/439554ecb6290adbd4150ec9563158864b25ae48))
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 and require MCP SDK 2.6.0 ([#497](https://github.com/chrischall/ofw-mcp/issues/497)) ([02ab595](https://github.com/chrischall/ofw-mcp/commit/02ab595901be9b01fb7c4a0382c9cc20b79d83a4))
+
 ## [2.33.1](https://github.com/chrischall/ofw-mcp/compare/v2.33.0...v2.33.1) (2026-12-20)
 
 
